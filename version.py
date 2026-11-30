@@ -6,7 +6,7 @@ APP_SLOGAN_ZH = "适合中国宝宝体质的 A 股选股软件"
 APP_SLOGAN_EN = "A-Share Screener Tailored for CN Investors"
 APP_DISPLAY_ZH = f"{APP_NAME} · {APP_SLOGAN_ZH}"
 APP_DISPLAY_EN = f"{APP_NAME} · {APP_SLOGAN_EN}"
-APP_VERSION = "2.2.1"
+APP_VERSION = "2.2.2"
 AUTHOR_EMAIL = "luleo856@gmail.com"
 
 GITHUB_REPO = "Leo-luxy/Floe"
@@ -19,10 +19,8 @@ HOMEBREW_TAP = "Leo-luxy/tap"
 HOMEBREW_CASK = "floe"
 NPM_PACKAGE = "@leo-luxy/floe"
 
-RELEASE_CHANGELOG_ZH = """### Floe v2.2.1 更新内容
-- **买卖台账双栏布局与整行点选流水优化（`templates/index.html`, `static/css/workbench.css`, `static/js/i18n.js`）**：适度收窄买卖台账左侧录入栏宽度，释放右侧持仓表格宽度以避免股票名称被迫换行；「实时现价」等价格来源标签默认换行置于现价正下方，盈亏金额正负号与数值强制同行展示、盈亏百分比默认换行对齐；操作列简化为 `n 手明细`（移除冗余「流水」按钮），点击任意个股整行区域即可将代码填入左侧并调出原始流水。
-- **深/浅色主题原生滚动条适配（`static/css/workbench.css`）**：为浅色与深色主题配置对应 `color-scheme`、`--scrollbar-*` 与滚动条伪元素样式，页面及内部滚动区域可随当前主题自适应外观。"""
+RELEASE_CHANGELOG_ZH = """### Floe v2.2.2 更新内容
+- **修复「15m 抢跑备选」初筛蓄势池误为空的问题（`stocks_filter/step5_front_run.py`）**：第 4 步批量筛选会将新算出的日线指标写入隔离快照目录 `data/.selection_snapshots/<run_id>/`，此前第 5 步只从主 `data/` 目录读取指标文件，导致大量初筛标的被直接跳过；现从 `final_holdings_status.json` 读取 `run_id` 优先命中快照目录指标与 `_qfq.csv` 对齐前复权，同时对截止日做精确校验（防止回退主目录时误用历史陈旧指标）。"""
 
-RELEASE_CHANGELOG_EN = """### Floe v2.2.1 Release Highlights
-- **Trading Ledger Layout & Row-Click UX Refinement (`templates/index.html`, `static/css/workbench.css`, `static/js/i18n.js`)**: Narrowed the left input column of the trading ledger so stock names stay unwrapped in the right table; placed price source labels neatly below the latest price, kept signed PnL amounts on a single line with percentage wrapped beneath, replaced redundant row actions with `N lots`, and made clicking anywhere on a stock row populate the ticker and load its ledger history.
-- **Theme-Aware Scrollbar Styling (`static/css/workbench.css`)**: Added light/dark `color-scheme`, `--scrollbar-*` tokens, and scrollbar rules so page and container scrollbars automatically follow the active theme."""
+RELEASE_CHANGELOG_EN = """### Floe v2.2.2 Release Highlights
+- **Fixed Empty Pool in 15m Front-Run Screener (`stocks_filter/step5_front_run.py`)**: Batch filtering writes newly computed daily indicators to isolated snapshot directories under `data/.selection_snapshots/<run_id>/`, whereas the step-5 sidecar previously only checked the main `data/` directory and skipped most candidates. Step 5 now resolves `run_id` from `final_holdings_status.json` to read snapshot indicators and `_qfq.csv` first, and enforces exact as-of date matching on fallback to avoid stale indicators."""

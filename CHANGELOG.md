@@ -1,3 +1,24 @@
+# v2.2.2 — 修复 15m 抢跑备选未读取选股快照目录导致蓄势池为空的问题
+
+> 🚀 核心主题：**修复市场选股第 5 步侧轨「15m 抢跑备选」未读取第 4 步隔离快照目录指标导致初筛蓄势池误为空（0 只）的问题**。
+
+---
+
+## 🐛 修复
+
+- **修复「15m 抢跑备选」侧轨未读取 `.selection_snapshots/<run_id>/` 日线指标（`stocks_filter/step5_front_run.py`）**：
+  - 第 4 步批量回测筛选会将新算出的 `{ticker}_indicators.csv` 保存在隔离快照目录 `data/.selection_snapshots/<run_id>/`；此前第 5 步侧轨仅查询主 `data/` 目录，致使绝大多数初筛股票在日线蓄势预筛阶段被跳过、`screened_pool_count` 误为 `0`。
+  - 现从 `final_holdings_status.json` 解析 `run_id`，优先读取快照目录中的 `{ticker}_indicators.csv` 与 `{ticker}_qfq.csv`（用于 15m 前复权对齐），不存在时再回退主目录；并在读取指标时增加 `date_str[-1] == asof_dash` 精确截止日校验，防止主目录历史陈旧指标文件混入。
+  - 同步在输出结构补充 `daily_ready_total` 字段记录蓄势底座总数，便于区分蓄势池规模与 15m 扫描上限（默认 40 只）。
+
+---
+
+## ✅ 质量
+
+- 在 `tests/test_intraday_front_run.py` 新增 `test_front_run_reads_indicators_from_selection_snapshot_dir` 快照隔离回归用例，全量回归单元测试扩充至 **365 项**（本仓库运行时执行 364 项全部通过，另 1 项因无本地 `data/` 目录条件跳过）。
+
+---
+
 # v2.2.1 — 买卖台账布局与整行点选交互优化 · 深浅色主题滚动条适配
 
 > 🚀 核心主题：**优化买卖台账双栏布局、对齐排版与整行点选流水交互，并全面适配深/浅色主题原生滚动条样式**。

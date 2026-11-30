@@ -398,6 +398,107 @@ class FrontRunSelectionSidecarTest(unittest.TestCase):
         self.assertEqual(payload["candidates"], [])
         self.assertTrue(payload["degraded"])
 
+    def test_front_run_reads_indicators_from_selection_snapshot_dir(self):
+        """第 4 步批筛把指标写入 .selection_snapshots/<run_id>/ 时，第 5 步能准确命中且拒绝陈旧主目录文件。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            sel_dir = os.path.join(tmp, "stocks_filter")
+            data_dir = os.path.join(tmp, "data")
+            intraday_dir = os.path.join(tmp, "data_intraday", "15m")
+            run_id = "run_snap_001"
+            snap_dir = os.path.join(data_dir, ".selection_snapshots", run_id)
+            os.makedirs(sel_dir, exist_ok=True)
+            os.makedirs(snap_dir, exist_ok=True)
+
+            # 加入一只未进入快照、且主 data 目录仅有旧日期指标的干扰股 300003.SZ
+            all_tickers = list(self.tickers) + ["300003.SZ"]
+            pd.DataFrame([
+                {"股票代码": t, "股票名称": f"快照股{i}", "涨跌幅(%)": 2.2, "换手率(%)": 3.5}
+                for i, t in enumerate(all_tickers)
+            ]).to_csv(os.path.join(sel_dir, "stocks_daily_filtered.csv"), index=False, encoding="utf-8-sig")
+
+            holdings_path = os.path.join(sel_dir, "final_holdings.csv")
+            pd.DataFrame([{
+                "股票代码": "600000.SH",
+                "入场日期": "2026-11-10",
+                "入场价格": 10.0,
+                "当前日期": self.asof_dash,
+                "当前价格": 11.0,
+                "收益": 10.0,
+                "离场类型": "final_close",
+                "数据截止日": self.asof,
+                "处理时间": "2026-11-20 15:30:00",
+            }]).to_csv(holdings_path, index=False, encoding="utf-8-sig")
+            with open(holdings_path, "rb") as fh:
+                csv_sha = hashlib.sha256(fh.read()).hexdigest()
+
+            status_path = os.path.join(sel_dir, "final_holdings_status.json")
+            status_obj = {
+                "completed": True, "valid": True, "void": False, "degraded": False,
+                "state": "completed", "strategy": "simple", "params": bf.get_params("simple"),
+                "data_asof": self.asof, "run_id": run_id,
+                "input_count": len(all_tickers), "processed": len(all_tickers),
+                "holding": 1, "flat": len(all_tickers) - 1, "failed": 0, "holdings": 1,
+                "input_tickers": all_tickers, "processed_tickers": all_tickers,
+                "input_file": "stocks_daily_filtered.csv",
+                "input_sha256": bf.file_hash(os.path.join(sel_dir, "stocks_daily_filtered.csv")),
+                "source_manifest": {t: {} for t in all_tickers},
+                "csv_sha256": csv_sha,
+                "finished_at": "2026-11-20T15:35:00",
+            }
+            with open(status_path, "w", encoding="utf-8") as fh:
+                json.dump(status_obj, fh, ensure_ascii=False)
+
+            # 主目录仅放 _qfq.csv（不放当日 _indicators.csv），模仿批筛隔离场景
+            qfq_days = _trading_days_list(self.asof_dash, n_days=10)
+            qfq_df = pd.DataFrame([{"date": d, "close": round(10.0 + idx * 0.1, 2)} for idx, d in enumerate(qfq_days)])
+            for t in all_tickers:
+                os.makedirs(os.path.join(data_dir, t), exist_ok=True)
+                qfq_df.to_csv(os.path.join(data_dir, t, f"{t}_qfq.csv"), index=False)
+
+            # 干扰股 300003.SZ 在主目录只有旧日期 2026-10-15 指标
+            _make_daily_indicators_csv(
+                os.path.join(data_dir, "300003.SZ", "300003.SZ_indicators.csv"),
+                asof_dash="2026-10-15",
+                ready=True,
+            )
+
+            # 快照目录写入 self.tickers 当日最新指标与截断行情
+            for t in self.tickers:
+                _make_daily_indicators_csv(
+                    os.path.join(snap_dir, t, f"{t}_indicators.csv"),
+                    asof_dash=self.asof_dash,
+                    ready=(t != "300002.SZ"),
+                )
+                qfq_df.to_csv(os.path.join(snap_dir, t, f"{t}_qfq.csv"), index=False)
+
+            before_csv = Path(holdings_path).read_bytes()
+            before_status = Path(status_path).read_bytes()
+
+            def fake_fetch(cap, *, symbol, datalen=240, **kw):
+                if symbol == "300001.SZ":
+                    return _make_15m_df(self.days, bullish=False, spike=True), "tencent"
+                if symbol == "300002.SZ":
+                    return _make_15m_df(self.days, bullish=False, spike=False), "tencent"
+                return _make_15m_df(self.days, bullish=True), "tencent"
+
+            with mock.patch("data_hub.fetch_with_source", side_effect=fake_fetch):
+                payload = step5.run_front_run_screen(
+                    selection_dir=sel_dir,
+                    data_dir=data_dir,
+                    intraday_dir=intraday_dir,
+                    sleep_seconds=0.0,
+                )
+
+            self.assertGreaterEqual(payload["daily_ready_total"], 3)
+            self.assertGreaterEqual(payload["screened_pool_count"], 3)
+            cands = payload["candidates"]
+            tickers_out = [c["ticker"] for c in cands]
+            self.assertEqual(len(cands), 3)
+            self.assertNotIn("600000.SH", tickers_out)
+            self.assertNotIn("300003.SZ", tickers_out)
+            self.assertEqual(Path(holdings_path).read_bytes(), before_csv)
+            self.assertEqual(Path(status_path).read_bytes(), before_status)
+
 
 class QuickAnalysis15mRoutingTest(unittest.TestCase):
     def test_quick_task_routes_15m_only_for_short_and_medium(self):

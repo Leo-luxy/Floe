@@ -82,7 +82,7 @@ def _resolve_stock_name(ticker: str, csv_name: str, watchlist_map: Dict[str, str
     return ""
 
 
-def _read_status_and_holdings(selection_dir: str, override_asof: Optional[str]) -> Tuple[str, set, set]:
+def _read_status_and_holdings(selection_dir: str, override_asof: Optional[str]) -> Tuple[str, set, set, Optional[str]]:
     status_path = os.path.join(selection_dir, "final_holdings_status.json")
     holdings_path = os.path.join(selection_dir, "final_holdings.csv")
 
@@ -96,6 +96,7 @@ def _read_status_and_holdings(selection_dir: str, override_asof: Optional[str]) 
         raise ValueError("缺少有效的选股行情截止日 data_asof")
 
     processed_set = set(status.get("processed_tickers") or [])
+    run_id = str(status.get("run_id") or "").strip() or None
     holding_set = set()
     if os.path.isfile(holdings_path):
         with open(holdings_path, "r", encoding="utf-8-sig") as fh:
@@ -103,7 +104,28 @@ def _read_status_and_holdings(selection_dir: str, override_asof: Optional[str]) 
                 code = str(row.get("股票代码") or "").strip().upper()
                 if code:
                     holding_set.add(code)
-    return asof, processed_set, holding_set
+    return asof, processed_set, holding_set, run_id
+
+
+def _resolve_snapshot_dir(data_dir: str, run_id: Optional[str]) -> Optional[str]:
+    """根据批筛 run_id 定位隔离快照目录；不存在或不合法时返回 None。"""
+    if not run_id:
+        return None
+    rid = str(run_id).strip()
+    if not rid or rid in (".", "..") or os.path.basename(rid) != rid:
+        return None
+    cand = os.path.join(data_dir, ".selection_snapshots", rid)
+    return cand if os.path.isdir(cand) else None
+
+
+def _resolve_indicator_path(ticker: str, data_dir: str, snapshot_dir: Optional[str] = None) -> Optional[str]:
+    """优先读取本轮选股快照目录中的日线指标文件，不存在时再回退主 data 目录。"""
+    if snapshot_dir:
+        snap_ind = os.path.join(snapshot_dir, ticker, f"{ticker}_indicators.csv")
+        if os.path.isfile(snap_ind):
+            return snap_ind
+    main_ind = os.path.join(data_dir, ticker, f"{ticker}_indicators.csv")
+    return main_ind if os.path.isfile(main_ind) else None
 
 
 def _load_filtered_candidates(selection_dir: str) -> List[Dict[str, Any]]:
@@ -142,10 +164,15 @@ def _load_filtered_candidates(selection_dir: str) -> List[Dict[str, Any]]:
     return rows
 
 
-def _evaluate_daily_readiness(ticker: str, asof_dash: str, data_dir: str) -> Optional[Dict[str, Any]]:
+def _evaluate_daily_readiness(
+    ticker: str,
+    asof_dash: str,
+    data_dir: str,
+    snapshot_dir: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
     """第 1 层（零网络请求）：基于本地日线指标评估右侧蓄势底座与距正式买点的差项。"""
-    ind_path = os.path.join(data_dir, ticker, f"{ticker}_indicators.csv")
-    if not os.path.isfile(ind_path):
+    ind_path = _resolve_indicator_path(ticker, data_dir, snapshot_dir=snapshot_dir)
+    if not ind_path:
         return None
     try:
         df = pd.read_csv(ind_path, float_precision="round_trip")
@@ -158,6 +185,8 @@ def _evaluate_daily_readiness(ticker: str, asof_dash: str, data_dir: str) -> Opt
     df = df.dropna(subset=["date_str"]).sort_values("date_str")
     df = df[df["date_str"] <= asof_dash].reset_index(drop=True)
     if len(df) < 60:
+        return None
+    if str(df["date_str"].iloc[-1]) != asof_dash:
         return None
 
     close_s = pd.to_numeric(df["close"], errors="coerce")
@@ -348,8 +377,9 @@ def run_front_run_screen(
     eff_data_dir = os.path.abspath(data_dir or DATA_DIR)
     eff_intraday_dir = intraday_dir
 
-    asof, processed_set, holding_set = _read_status_and_holdings(eff_sel_dir, override_asof)
+    asof, processed_set, holding_set, run_id = _read_status_and_holdings(eff_sel_dir, override_asof)
     asof_dash = _fmt_dash(asof)
+    snapshot_dir = _resolve_snapshot_dir(eff_data_dir, run_id)
     filtered_rows = _load_filtered_candidates(eff_sel_dir)
     watchlist_map = _load_watchlist_names()
 
@@ -361,7 +391,7 @@ def run_front_run_screen(
             continue
         if processed_set and t not in processed_set:
             continue
-        daily_meta = _evaluate_daily_readiness(t, asof_dash, eff_data_dir)
+        daily_meta = _evaluate_daily_readiness(t, asof_dash, eff_data_dir, snapshot_dir=snapshot_dir)
         if daily_meta is None:
             continue
         merged = dict(item)
@@ -378,11 +408,14 @@ def run_front_run_screen(
 
     for item in scan_targets:
         ticker = item["ticker"]
+        qfq_data_dir = eff_data_dir
+        if snapshot_dir and os.path.isfile(os.path.join(snapshot_dir, ticker, f"{ticker}_qfq.csv")):
+            qfq_data_dir = snapshot_dir
         try:
             df_15m, src_name = intraday_15m.ensure_stock_15m(
                 ticker,
                 expected_asof=asof,
-                data_dir=eff_data_dir,
+                data_dir=qfq_data_dir,
                 intraday_dir=eff_intraday_dir,
             )
             if src_name == "cache":
@@ -441,6 +474,7 @@ def run_front_run_screen(
         "data_asof": asof,
         "generated_at": datetime.now().isoformat(timespec="seconds"),
         "filtered_total": len(filtered_rows),
+        "daily_ready_total": len(pool),
         "screened_pool_count": len(scan_targets),
         "fetched_count": fetched_count,
         "cache_hits": cache_hits,
@@ -453,8 +487,8 @@ def run_front_run_screen(
     store.save_front_run(eff_sel_dir, payload)
     intraday_15m.cleanup_stale_intraday_files(eff_intraday_dir)
     print(
-        f"[抢跑侧轨] 截止 {asof}: 初筛蓄势池 {len(scan_targets)} 只 "
-        f"(缓存 {cache_hits} / 联网 {fetched_count} / 失败 {failed_count}) -> 精选 {len(final_list)} 只"
+        f"[抢跑侧轨] 截止 {asof}: 初筛蓄势池 {len(pool)} 只 (本次扫描上限 {len(scan_targets)} 只 / "
+        f"缓存 {cache_hits} / 联网 {fetched_count} / 失败 {failed_count}) -> 精选 {len(final_list)} 只"
     )
     return payload
 
