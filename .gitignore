@@ -11,6 +11,7 @@ __pycache__/
 
 # Data (large, auto-generated)
 data/
+data_intraday/
 
 # Backup archives
 backup/
@@ -39,6 +40,7 @@ stocks_filter/*.csv
 stocks_filter/*_status.json
 stocks_filter/*_latest_success.json
 stocks_filter/*_legacy_display.json
+stocks_filter/front_run_latest.json
 
 # 按交易日留存的选股结果（复盘用，属个人数据，不入库）
 stocks_filter/selection_history/

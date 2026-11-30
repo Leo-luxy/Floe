@@ -186,13 +186,22 @@ def _read_current_holdings(base_path=None, saved=None):
         return {'success': False, 'stale': True, 'message': '无可验证的最终持仓: %s' % exc}
 
 
+def _attach_front_run(payload, base_path, history=False):
+    """在不影响主选股契约的前提下，按截止日挂载独立保存的 15m 抢跑备选。"""
+    if isinstance(payload, dict) and payload.get('success'):
+        import selection_result_store as store
+        asof = str(payload.get('data_asof') or '').strip()
+        payload['front_run'] = store.read_front_run(base_path, asof, history=history)
+    return payload
+
+
 def read_final_holdings(base_path=None):
     """页面显示最近成功结果；当前任务的验收不使用历史回退。"""
     import selection_result_store as store
     base_path = base_path or SELECTION_DIR
     current = _read_current_holdings(base_path)
     if current.get('success'):
-        return current
+        return _attach_front_run(current, base_path, history=False)
     try:
         with open(os.path.join(base_path, 'final_holdings_status.json'), encoding='utf-8') as fh:
             attempt = json.load(fh)
@@ -210,7 +219,7 @@ def read_final_holdings(base_path=None):
             result['showing_saved_result'] = True
             result['latest_attempt'] = dict(state=attempt.get('state'), reason=attempt.get('void_reason'))
             result['warnings'].insert(0, '展示最近一次成功保存的选股结果；本次未完成的任务不会覆盖它')
-            return result
+            return _attach_front_run(result, base_path, history=False)
     except (OSError, ValueError, KeyError, TypeError):
         pass
     # 兼容旧版本已经覆盖掉状态、但仍留下表格的情形：只能标为未核验历史展示。
@@ -231,9 +240,13 @@ def read_final_holdings(base_path=None):
                row.get('离场类型') != 'final_close' or
                row.get('当前日期', '').replace('-', '')[:8] != asof for row in rows):
             return current
-        return dict(success=True, data=rows, showing_saved_result=True, verified=False,
-                    data_asof=asof, is_current=False, source='legacy_display',
-                    warnings=['历史保存结果：旧批次状态已被覆盖，仅供查看；不代表本次任务成功或当天全市场数据已齐'])
+        return _attach_front_run(
+            dict(success=True, data=rows, showing_saved_result=True, verified=False,
+                 data_asof=asof, is_current=False, source='legacy_display',
+                 warnings=['历史保存结果：旧批次状态已被覆盖，仅供查看；不代表本次任务成功或当天全市场数据已齐']),
+            base_path,
+            history=False,
+        )
     except (OSError, ValueError, KeyError, TypeError, csv.Error):
         return current
 
@@ -471,6 +484,28 @@ def run_selection(task_id, preliminary, detailed):
                 else:
                     reason = f"batch_backtest_filter.py 执行失败（返回码 {return_code}），已中止"
                 return _fail_selection(task_id, messages, reason)
+
+            # 第 5 步侧轨：15m 抢跑备选（非阻塞，失败不影响主选股结果与状态）
+            if os.path.isfile(os.path.join(base_path, 'stocks_daily_filtered.csv')):
+                front_asof = forced_asof
+                if not front_asof:
+                    try:
+                        with open(os.path.join(base_path, 'final_holdings_status.json'), encoding='utf-8') as fh:
+                            front_asof = json.load(fh).get('data_asof')
+                    except Exception:
+                        front_asof = None
+                _set_step_progress(task_id, 96, '扫描 15m 抢跑备选')
+                extra_fr = ['--asof', front_asof] if front_asof else []
+                fr_cmd = (_ap.python_script_argv('stocks_filter/step5_front_run.py', *extra_fr)
+                          if _ap else [sys.executable, os.path.join(base_path, 'step5_front_run.py')] + extra_fr)
+                fr_rc = run_command_with_output(
+                    task_id,
+                    fr_cmd,
+                    base_path,
+                    "执行 step5_front_run.py - 扫描 15m 抢跑备选（侧轨）",
+                )
+                if fr_rc != 0:
+                    messages.append(f"⚠️ 15m 抢跑备选侧轨未完成（返回码 {fr_rc}），已跳过，主选股结果不受影响")
             _set_step_progress(task_id, 99, '读取结果')
 
         messages.append(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] ========== 读取市场选股结果 ==========")
@@ -592,4 +627,5 @@ def selection_history_detail(date):
         warnings.append('该日结果有股票未处理成功，名单不完整')
     return jsonify({'success': True, 'data': rows, 'status': status,
                     'data_asof': date, 'is_current': False, 'history': True,
-                    'source': f'selection_history/{date}', 'warnings': warnings})
+                    'source': f'selection_history/{date}', 'warnings': warnings,
+                    'front_run': store.read_front_run(SELECTION_DIR, date, history=True)})

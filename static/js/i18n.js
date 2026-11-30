@@ -84,6 +84,14 @@
         '+ 关注': '+ Watch',
         '⚡ 快速研判': '⚡ Quick AI',
         '🧠 完整决策': '🧠 Full AI',
+        '⚡ 15m 抢跑备选': '⚡ 15m Front-Run Watch',
+        '仅供参考 · 最多 3 只 · 不计入回测绩效': 'Reference Only · Top 3 Max · Excluded from Backtest Stats',
+        '收盘价 / 当日涨跌': 'Close / Daily Chg',
+        '抢跑评分': 'Score',
+        '15m 关键支撑': '15m Support',
+        '15m 共振依据与日线差项': '15m Signals & Daily Gap',
+        '今日初筛蓄势池经 15m 量价结构检验后，暂无满足条件的抢跑备选（宁缺毋滥，不硬凑名单）。': 'No stocks passed the 15m volume-price check today (quality over quantity).',
+        '15m 细粒度行情网络受限，本轮抢跑备选扫描已自动跳过（主选股结果不受影响）。': '15m quote feed unavailable; front-run scan skipped (main screener unaffected).',
 
         // 02 关注股票池
         '关注池总数': 'Total Watched',
@@ -158,6 +166,9 @@
         '📂 查看该股已有报告': '📂 Existing Reports',
         '▶ 开始完整五维分析': '▶ Run Full 5D Analysis',
         '已生成的分析报告': 'Generated Analysis Reports',
+        '已生成的综合总报告（按日期排布）': 'Generated Summary Reports (Grouped by Date)',
+        '📚 查看全部子报告（报告归档中心）': '📚 View All Sub-Reports (Archive)',
+        '前往报告归档中心查看': 'Open in Report Archive',
         '← 返回报告列表': '← Back to List',
 
         // 扩展 2：板块 AI

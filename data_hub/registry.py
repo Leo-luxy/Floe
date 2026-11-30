@@ -191,6 +191,10 @@ def _init_default_registry() -> None:
     register_provider("stock_realtime_quote", "tencent", tencent.fetch_realtime_quote)
     register_provider("stock_realtime_quote", "sina", sina.fetch_realtime_quote)
 
+    register_provider("stock_kline_15m", "tencent", tencent.fetch_stock_kline_15m)
+    register_provider("stock_kline_15m", "sina", sina.fetch_stock_kline_15m)
+    register_provider("stock_kline_15m", "eastmoney", eastmoney.fetch_stock_kline_15m)
+
     # 2. 全市场日线与选股基础指标
     register_provider("market_daily_all", "tushare", tushare_prov.fetch_daily_all_date)
     register_provider("market_daily_basic", "tushare", tushare_prov.fetch_market_daily_basic)

@@ -759,6 +759,13 @@ class StockAIComprehensiveAnalyzer:
             f.write(md_content)
         
         print(f"综合分析报告已保存为: {file_path}")
+        try:
+            from api.common import cleanup_old_full_analysis_subreports
+            removed = cleanup_old_full_analysis_subreports(stock_dir, self.ticker)
+            if removed:
+                print(f"已清理旧日期完整分析子报告 {len(removed)} 份（历史日期仅保留总报告）")
+        except Exception as cleanup_err:
+            print(f"清理旧日期子报告时提示: {cleanup_err}")
         return file_path
     
     def save_prompt_to_txt(self, prompt):

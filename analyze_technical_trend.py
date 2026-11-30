@@ -20,10 +20,20 @@ sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 from config import DATA_DIR, AI_CONFIG, STRATEGY_PROMPTS
 
 class TechnicalTrendLLMAnalyzer:
+    STRATEGY_PERIOD_META = {
+        'trend_following': ('short', '短线·短期交易'),
+        'swing': ('medium', '中线·中期持仓'),
+        'neutral': ('long', '长线·长期投资'),
+        'mean_reversion': ('mean_reversion', '均值回归'),
+    }
+
     def __init__(self, ticker, strategy='trend_following'):
         self.ticker = ticker
         self.strategy = strategy
         self.strategy_prompt_template = STRATEGY_PROMPTS.get(self.strategy, STRATEGY_PROMPTS['neutral'])
+        self.period_tag, self.period_label = self.STRATEGY_PERIOD_META.get(
+            self.strategy, (self.strategy or 'short', self.strategy or '短线')
+        )
         self.technical_trend_data = {}
         self.stock_info = {
             'name': '',
@@ -245,6 +255,33 @@ class TechnicalTrendLLMAnalyzer:
             prompt += f"- 周线趋势: {mt.get('weekly_trend', 'N/A')}\n"
             prompt += f"- 日线趋势: {mt.get('daily_trend', 'N/A')}\n"
             prompt += f"- 背离: {mt.get('divergence', 'N/A')}\n"
+
+        # 仅在短线(trend_following)/波段(swing)模式下注入 15 分钟结构化日内摘要
+        intraday_15m = self.technical_trend_data.get('intraday_15m')
+        if self.strategy in ('trend_following', 'swing') and isinstance(intraday_15m, dict) and intraday_15m:
+            prompt += "\n### 15分钟细粒度日内结构（近15交易日滚动提炼）\n"
+            prompt += f"- 15m 趋势方向: {intraday_15m.get('trend_15m', 'N/A')}（截至 {intraday_15m.get('last_datetime', '')}，共 {intraday_15m.get('bars_count', 0)} 根）\n"
+            prompt += (
+                f"- 15m 均线与动量: MA5={intraday_15m.get('ma5_15m')}, "
+                f"MA20={intraday_15m.get('ma20_15m')}（斜率 {intraday_15m.get('ma20_slope_pct')}%）, "
+                f"MA60={intraday_15m.get('ma60_15m')}, MACD柱={intraday_15m.get('macd_hist_15m')}, RSI14={intraday_15m.get('rsi_15m')}\n"
+            )
+            prompt += (
+                f"- 日内承接质量: 收盘位于日内振幅 {round(float(intraday_15m.get('close_pos_in_day', 0)) * 100, 1)}% 分位, "
+                f"阳/阴线均量比={intraday_15m.get('up_down_vol_ratio')}, "
+                f"下午/上午量比={intraday_15m.get('pm_vs_am_vol_ratio')}\n"
+            )
+            prompt += (
+                f"- 尾盘1小时动量: 涨跌幅 {intraday_15m.get('tail_4bars_ret_pct')}%, "
+                f"尾盘量比={intraday_15m.get('tail_vol_ratio')}, "
+                f"冲高回落派发预警={'是' if intraday_15m.get('is_distribution_spike') else '否'}\n"
+            )
+            prompt += (
+                f"- 15m 关键位置与背离: 筹码密集支撑={intraday_15m.get('dense_support_15m')}, "
+                f"15日高点阻力={intraday_15m.get('resistance_15m')}, "
+                f"15m顶背离={'是' if intraday_15m.get('top_divergence_15m') else '否'}, "
+                f"15m底背离={'是' if intraday_15m.get('bottom_divergence_15m') else '否'}\n"
+            )
         
         # 添加一致性评分
         if 'consistency_score' in self.technical_trend_data:
@@ -289,9 +326,9 @@ class TechnicalTrendLLMAnalyzer:
 | 看空 | (最多3个) | ... |
 
 【关键价位】
-- 强支撑1：xx（来源：布林下轨/ATR通道/近期低点）
+- 强支撑1：xx（来源：布林下轨/ATR通道/近期低点/15m密集支撑）
 - 强支撑2：xx
-- 强阻力1：xx（来源：MA20/布林中轨/近期高点）
+- 强阻力1：xx（来源：MA20/布林中轨/近期高点/15m阻力）
 - 强阻力2：xx
 
 【风险与仓位管理】
@@ -316,6 +353,8 @@ class TechnicalTrendLLMAnalyzer:
 【核心逻辑一句话】
 
 请提供详细、专业的分析，基于数据和技术指标，考虑当前持仓情况，避免泛泛而谈。"""
+        if self.strategy in ('trend_following', 'swing') and isinstance(intraday_15m, dict) and intraday_15m:
+            prompt += "\n请结合上述 15 分钟细粒度结构，在关键价位和具体交易策略中给出清晰的盘中回踩挂单参考区间，并提示日内冲高回落或假突破风险。"
         
         # 保存完整提示词到本地
         self.save_prompt_to_local(prompt)
@@ -331,9 +370,9 @@ class TechnicalTrendLLMAnalyzer:
         if not os.path.exists(stock_dir):
             os.makedirs(stock_dir)
         
-        # 生成文件名：股票代码+时间戳+_prompt
+        # 生成文件名：股票代码+周期+时间戳+_prompt
         timestamp = datetime.now().strftime('%Y%m%d')
-        filename = f"{self.ticker}_technical_trend_prompt_{timestamp}.txt"
+        filename = f"{self.ticker}_technical_trend_prompt_{self.period_tag}_{timestamp}.txt"
         file_path = os.path.join(stock_dir, filename)
         
         # 保存提示词到文件
@@ -386,9 +425,9 @@ class TechnicalTrendLLMAnalyzer:
         if not os.path.exists(stock_dir):
             os.makedirs(stock_dir)
         
-        # 生成文件名：股票代码+时间戳
+        # 生成文件名：股票代码+周期+时间戳
         timestamp = datetime.now().strftime('%Y%m%d')
-        filename = f"{self.ticker}_technical_trend_llm_analysis_{timestamp}.md"
+        filename = f"{self.ticker}_technical_trend_llm_analysis_{self.period_tag}_{timestamp}.md"
         file_path = os.path.join(stock_dir, filename)
         
         # 从技术趋势分析JSON文件中获取数据
@@ -420,8 +459,11 @@ class TechnicalTrendLLMAnalyzer:
             if 'meta' in self.technical_trend_data:
                 analysis_date = self.technical_trend_data['meta'].get('last_data_date', analysis_date)
         
-        # 构建markdown内容
-        md_content = f"""# {self.stock_info.get('name', self.ticker)} ({self.ticker}) 技术趋势LLM分析报告
+        # 构建markdown内容（保持原版内容与字段，仅将 AI 技术趋势分析结果提到最前面，并标明交易周期）
+        md_content = f"""# {self.stock_info.get('name', self.ticker)} ({self.ticker}) {self.period_label} · 技术趋势LLM分析报告
+
+## AI技术趋势分析结果
+{analysis_content}
 
 ## 分析时间
 {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}
@@ -429,16 +471,17 @@ class TechnicalTrendLLMAnalyzer:
 ## 股票基本信息
 - 股票代码: {self.ticker}
 - 股票名称: {self.stock_info.get('name', '未知')}
+- 交易周期: {self.period_label} ({self.strategy})
 - 所属行业: {self.stock_info.get('industry', '未知')}
 - 当前价格: {current_price:.2f} 元
 - 分析基准日期: {analysis_date}
 
 ## 技术指标数据
 """
-        
+
         for indicator, value in technical_indicators.items():
             md_content += f"- {indicator}: {value}\n"
-        
+
         # 添加技术趋势分析摘要
         if self.technical_trend_data:
             md_content += "\n## 技术趋势分析摘要\n"
@@ -449,7 +492,15 @@ class TechnicalTrendLLMAnalyzer:
             if 'trading_signal' in self.technical_trend_data:
                 ts = self.technical_trend_data['trading_signal']
                 md_content += f"- 交易信号: {ts.get('action', 'N/A')} (信心度: {ts.get('confidence', 'N/A')})\n"
-        
+            intraday_15m = self.technical_trend_data.get('intraday_15m')
+            if self.strategy in ('trend_following', 'swing') and isinstance(intraday_15m, dict) and intraday_15m:
+                md_content += (
+                    f"- 15分钟日内结构: 趋势={intraday_15m.get('trend_15m', 'N/A')}, "
+                    f"15m支撑={intraday_15m.get('dense_support_15m')}, "
+                    f"15m阻力={intraday_15m.get('resistance_15m')}, "
+                    f"阳/阴量比={intraday_15m.get('up_down_vol_ratio')}\n"
+                )
+
         # 添加交易记录和持仓情况
         if self.position['total_shares'] > 0:
             # 使用先进先出逻辑计算最终剩余持仓
@@ -468,10 +519,6 @@ class TechnicalTrendLLMAnalyzer:
                     md_content += f"- 批次{i+1}: {batch['shares']} 股 @ {batch['price']} 元 (日期: {batch['date']})\n"
                 md_content += f"- 总计: {fifo_position['total_shares']} 股\n"
                 md_content += f"- 平均持仓成本: {fifo_position['avg_cost']:.2f} 元\n"
-        
-        # 添加AI分析结果
-        md_content += "\n## AI技术趋势分析结果\n"
-        md_content += analysis_content
         
         # 保存文件
         with open(file_path, 'w', encoding='utf-8') as f:

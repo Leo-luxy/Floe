@@ -460,6 +460,12 @@ def get_data_dir() -> str:
     return os.path.join(get_user_data_dir(), 'data')
 
 
+def get_intraday_dir(interval: str = '15m') -> str:
+    """获取细粒度分钟线独立存储目录（与日线 data/ 物理隔离）。"""
+    clean_interval = str(interval or '15m').strip() or '15m'
+    return os.path.join(get_user_data_dir(), 'data_intraday', clean_interval)
+
+
 def get_selection_dir() -> str:
     return os.path.join(get_user_data_dir(), 'stocks_filter')
 

@@ -55,6 +55,33 @@ def to_prefix_symbol(symbol: str) -> str:
     return f"{exch}{code}"
 
 
+KLINE_15M_COLUMNS = ["datetime", "date", "open", "high", "low", "close", "volume", "amount"]
+
+
+def normalize_kline_15m_df(rows: List[dict], datalen: int = 240, symbol: str = "") -> "pd.DataFrame":
+    """统一标准化 15 分钟 K 线 DataFrame 的列顺序、时间格式、数值精度与排序去重。"""
+    import pandas as pd
+
+    if not rows:
+        raise ValueError(f"15分钟K线有效记录为空: {symbol}")
+    out = pd.DataFrame(rows)
+    out["datetime"] = out["datetime"].astype(str).str.strip().str.slice(0, 16)
+    out = out[out["datetime"].str.len() == 16].copy()
+    out["date"] = out["datetime"].str.slice(0, 10)
+    for col in ("open", "high", "low", "close"):
+        out[col] = pd.to_numeric(out[col], errors="coerce").round(3)
+    for col in ("volume", "amount"):
+        out[col] = pd.to_numeric(out[col], errors="coerce").fillna(0.0).round(2)
+    out = out.dropna(subset=["datetime", "date", "open", "high", "low", "close"])
+    out = out[out["close"] > 0].copy()
+    if out.empty:
+        raise ValueError(f"15分钟K线清洗后为空: {symbol}")
+    out = out.sort_values("datetime").drop_duplicates(subset=["datetime"], keep="last")
+    if datalen and int(datalen) > 0:
+        out = out.tail(int(datalen))
+    return out[KLINE_15M_COLUMNS].reset_index(drop=True)
+
+
 def recent_quarter_dates(years: int = 3) -> List[str]:
     """按时间倒序生成最近 N 年内截至今日的季度报告期末日期列表。"""
     today_str = datetime.now().strftime("%Y-%m-%d")

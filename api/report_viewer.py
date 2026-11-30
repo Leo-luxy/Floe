@@ -5,7 +5,7 @@ import sys
 import json
 from flask import Blueprint, request, jsonify
 
-from .common import get_exchange_suffix
+from .common import get_exchange_suffix, normalize_stock_code, collect_stock_reports
 
 # 创建蓝图
 report_viewer_bp = Blueprint('report_viewer', __name__)
@@ -55,55 +55,28 @@ def get_stocks():
 
 @report_viewer_bp.route('/stock_reports/<stock_code>')
 def get_stock_reports(stock_code):
-    """获取股票的报告列表，只显示每种类型的最新报告"""
+    """获取股票的全部报告档案（总报告 + 各维度子报告），按生成日期倒序分组。"""
+    full_stock_code = normalize_stock_code(stock_code)
     try:
         from config import DATA_DIR
-        data_dir = os.path.join(DATA_DIR, stock_code)
+        data_dir = os.path.join(DATA_DIR, full_stock_code)
     except Exception:
-        data_dir = os.path.join('data', stock_code)
-    
+        data_dir = os.path.join('data', full_stock_code)
+
     if not os.path.exists(data_dir):
         return jsonify({
             'success': False,
             'message': '股票数据不存在'
         })
-    
-    # 按报告类型分组，只保留最新的报告
-    report_groups = {}
-    for file in os.listdir(data_dir):
-        if file.endswith('.md') and 'analysis' in file:
-            # 提取报告类型（如 valuation_analysis, shareholder_structure_analysis）
-            # 文件名格式可能是：{股票代码}_{报告类型}_{日期}.md 或 {股票代码}_{报告类型}_{日期}_{时间}.md
-            parts = file.split('_')
-            if len(parts) >= 3:
-                # 找到包含 'analysis' 的部分，作为报告类型的结束
-                analysis_index = -1
-                for i, part in enumerate(parts):
-                    if 'analysis' in part:
-                        analysis_index = i
-                        break
-                
-                if analysis_index != -1:
-                    # 提取报告类型（从第一个下划线后到包含 'analysis' 的部分）
-                    report_type = '_'.join(parts[1:analysis_index+1])
-                    
-                    report_info = {
-                        'name': file,
-                        'path': os.path.join(stock_code, file),
-                        'size': os.path.getsize(os.path.join(data_dir, file))
-                    }
-                    
-                    # 如果该类型还没有报告，或者当前报告比已存储的更新
-                    if report_type not in report_groups or file > report_groups[report_type]['name']:
-                        report_groups[report_type] = report_info
-    
-    # 将分组后的报告转换为列表
-    reports = list(report_groups.values())
-    
-    # 按文件名排序，最新的在前面
-    reports.sort(key=lambda x: x['name'], reverse=True)
-    
+
+    reports, groups, sub_report_count = collect_stock_reports(
+        data_dir, full_stock_code, summary_only=False
+    )
+
     return jsonify({
         'success': True,
-        'reports': reports
+        'stock_code': full_stock_code,
+        'reports': reports,
+        'groups': groups,
+        'sub_report_count': sub_report_count,
     })

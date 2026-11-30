@@ -14,7 +14,7 @@ import akshare as ak
 import pandas as pd
 
 from data_hub import market_cache
-from data_hub.providers import normalize_ticker, to_prefix_symbol
+from data_hub.providers import normalize_kline_15m_df, normalize_ticker, to_prefix_symbol
 from data_hub.transport import call_akshare, get_transport
 
 
@@ -178,3 +178,50 @@ def fetch_broad_index_daily(symbol: str, start_date: str, end_date: str) -> pd.D
     if out.empty:
         raise ValueError(f"新浪指数日线过滤日期后为空: {symbol}")
     return out.reset_index(drop=True)
+
+
+# ============================================================
+# 5. 个股 15 分钟 K 线（备选一）
+# ============================================================
+def fetch_stock_kline_15m(symbol: str, datalen: int = 240) -> pd.DataFrame:
+    """从新浪 quotes.sina.cn 获取 15 分钟 K 线，JSON 返回的 volume 已是股。"""
+    full_code, _, exch = normalize_ticker(symbol)
+    if exch == "bj":
+        raise ValueError(f"北交所暂不支持 15m 抓取: {full_code}")
+    sina_sym = to_prefix_symbol(full_code)
+    limit = max(32, int(datalen))
+    payload = get_transport().request_json(
+        "https://quotes.sina.cn/cn/api/json_v2.php/CN_MarketDataService.getKLineData",
+        params={"symbol": sina_sym, "scale": "15", "ma": "no", "datalen": str(limit)},
+        headers={"Referer": "https://finance.sina.com.cn/"},
+        timeout=10.0,
+    )
+    if not isinstance(payload, list) or not payload:
+        raise ValueError(f"新浪 15m K线返回为空: {full_code}")
+
+    parsed = []
+    for item in payload:
+        if not isinstance(item, dict):
+            continue
+        dt_fmt = str(item.get("day") or "").strip()[:16]
+        if len(dt_fmt) != 16:
+            continue
+        try:
+            o_val = float(item["open"])
+            h_val = float(item["high"])
+            l_val = float(item["low"])
+            c_val = float(item["close"])
+            vol_shares = float(item.get("volume") or 0.0)
+            amt_val = ((o_val + h_val + l_val + c_val) / 4.0) * vol_shares
+        except Exception:
+            continue
+        parsed.append({
+            "datetime": dt_fmt,
+            "open": o_val,
+            "high": h_val,
+            "low": l_val,
+            "close": c_val,
+            "volume": vol_shares,
+            "amount": amt_val,
+        })
+    return normalize_kline_15m_df(parsed, datalen=limit, symbol=full_code)

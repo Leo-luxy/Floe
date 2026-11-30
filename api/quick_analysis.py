@@ -119,31 +119,41 @@ def get_quick_report(stock_code):
     if not os.path.exists(data_dir):
         return jsonify({'success': False, 'message': '股票数据不存在'})
 
-    # 快速分析产出的报告类型（技术趋势为主）
-    priority_keywords = ['technical_trend_analysis', 'technical_trend', 'trend_analysis']
+    strategy_mode = (request.args.get('strategy_mode') or '').strip().lower()
+    valid_modes = {'short', 'medium', 'long'}
+
+    # 快速分析产出的报告类型（优先精确匹配对应周期的技术趋势报告）
+    priority_keywords = []
+    if strategy_mode in valid_modes:
+        priority_keywords.append(f'technical_trend_llm_analysis_{strategy_mode}')
+    priority_keywords.extend(['technical_trend_analysis', 'technical_trend', 'trend_analysis'])
+
     best_report = None
     best_time = 0
 
-    for file in os.listdir(data_dir):
-        if not file.endswith('.md'):
-            continue
-        file_path = os.path.join(data_dir, file)
-        mtime = os.path.getmtime(file_path)
-        for kw in priority_keywords:
-            if kw in file and mtime > best_time:
-                best_time = mtime
-                best_report = file
-                break
+    md_files = [f for f in os.listdir(data_dir) if f.endswith('.md')]
+    for kw in priority_keywords:
+        matched_best = None
+        matched_time = 0
+        for file in md_files:
+            if kw in file:
+                mtime = os.path.getmtime(os.path.join(data_dir, file))
+                if mtime >= matched_time:
+                    matched_time = mtime
+                    matched_best = file
+        if matched_best:
+            best_report = matched_best
+            best_time = matched_time
+            break
 
     # 回退：如果没找到技术趋势报告，返回最新的任意 MD 报告
     if not best_report:
-        for file in os.listdir(data_dir):
-            if file.endswith('.md'):
-                file_path = os.path.join(data_dir, file)
-                mtime = os.path.getmtime(file_path)
-                if mtime > best_time:
-                    best_time = mtime
-                    best_report = file
+        for file in md_files:
+            file_path = os.path.join(data_dir, file)
+            mtime = os.path.getmtime(file_path)
+            if mtime > best_time:
+                best_time = mtime
+                best_report = file
 
     if not best_report:
         return jsonify({'success': False, 'message': '尚未生成技术趋势分析报告'})

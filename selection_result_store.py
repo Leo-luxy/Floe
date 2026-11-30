@@ -213,3 +213,68 @@ def preserve_existing(output_path, status_path):
         save_result(output_path, status)
     except (OSError, ValueError, TypeError):
         pass  # 缺失旧批次身份时不能制造成功身份。
+
+
+def front_run_latest_path(selection_dir):
+    return os.path.join(os.path.abspath(selection_dir), 'front_run_latest.json')
+
+
+def _atomic_write_json(path, payload):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + '.' + uuid.uuid4().hex + '.tmp'
+    try:
+        with open(tmp, 'w', encoding='utf-8') as fh:
+            json.dump(payload, fh, ensure_ascii=False, indent=2)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def save_front_run(selection_dir, payload):
+    """独立保存 15m 抢跑备选结果；存在对应日期历史目录时同步归档 front_run.json。"""
+    if not isinstance(payload, dict):
+        raise ValueError('抢跑备选数据格式无效')
+    _atomic_write_json(front_run_latest_path(selection_dir), payload)
+    asof = str(payload.get('data_asof') or '')
+    if len(asof) == 8 and asof.isdigit():
+        day_dir = os.path.join(os.path.abspath(selection_dir), 'selection_history', asof)
+        if os.path.isdir(day_dir):
+            _atomic_write_json(os.path.join(day_dir, 'front_run.json'), payload)
+
+
+def read_front_run(selection_dir, expected_asof, history=False):
+    """读取与指定截止日一致的 15m 抢跑备选（绝不跨日混用）。"""
+    asof = str(expected_asof or '').strip()
+    if len(asof) != 8 or not asof.isdigit():
+        return None
+    hist_path = os.path.join(os.path.abspath(selection_dir), 'selection_history', asof, 'front_run.json')
+    if history:
+        if not os.path.isfile(hist_path):
+            return None
+        try:
+            with open(hist_path, encoding='utf-8') as fh:
+                data = json.load(fh)
+            return data if isinstance(data, dict) else None
+        except (OSError, ValueError):
+            return None
+
+    latest_path = front_run_latest_path(selection_dir)
+    if os.path.isfile(latest_path):
+        try:
+            with open(latest_path, encoding='utf-8') as fh:
+                data = json.load(fh)
+            if isinstance(data, dict) and str(data.get('data_asof') or '') == asof:
+                return data
+        except (OSError, ValueError):
+            pass
+
+    if os.path.isfile(hist_path):
+        try:
+            with open(hist_path, encoding='utf-8') as fh:
+                data = json.load(fh)
+            if isinstance(data, dict) and str(data.get('data_asof') or '') == asof:
+                return data
+        except (OSError, ValueError):
+            pass
+    return None

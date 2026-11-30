@@ -475,7 +475,10 @@
                         </div>
 
                         <div id="report-list" class="mt-3" style="display: none;">
-                            <h6 class="fw-bold mb-2">已生成的分析报告</h6>
+                            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                                <h6 class="fw-bold m-0">已生成的综合总报告（按日期排布）</h6>
+                                <button type="button" class="btn-wb-ghost btn-sm" onclick="openCurrentStockInArchive()">📚 查看全部子报告（报告归档中心）</button>
+                            </div>
                             <div id="reports-container-old"></div>
                         </div>
 
@@ -1630,7 +1633,7 @@
                 } else if (t.taskKey === 'ai-quick' && t.taskId) {
                     const box = document.getElementById('quick-task-status');
                     if (box) box.style.display = 'block';
-                    pollQuickTaskStatus(t.taskId, t.extra?.stock_code || '');
+                    pollQuickTaskStatus(t.taskId, t.extra?.stock_code || '', t.extra?.strategy_mode || '');
                 } else if (t.taskKey === 'ai-full' && t.taskId) {
                     const box = document.getElementById('task-status');
                     if (box) box.style.display = 'block';
@@ -2609,6 +2612,28 @@
         });
     }
 
+    function openCurrentStockInArchive() {
+        const raw = (document.getElementById('stock-code')?.value || document.getElementById('quick-stock-code')?.value || '').trim();
+        const ticker = /^\d{6}/.test(raw) ? normalizeTickerClient(raw) : '';
+        showReportViewer(ticker);
+    }
+
+    function _groupReportsByDate(data) {
+        if (Array.isArray(data.groups) && data.groups.length > 0) return data.groups;
+        const reports = Array.isArray(data.reports) ? data.reports : [];
+        const map = new Map();
+        reports.forEach(r => {
+            const m = String(r.name || '').match(/_(\d{8})(?:_\d{6})?\.md$/i);
+            const dateKey = r.date_key || (m ? m[1] : '00000000');
+            const dateStr = r.date || (dateKey !== '00000000'
+                ? `${dateKey.slice(0, 4)}-${dateKey.slice(4, 6)}-${dateKey.slice(6, 8)}`
+                : '未标明日期');
+            if (!map.has(dateKey)) map.set(dateKey, { date: dateStr, date_key: dateKey, reports: [] });
+            map.get(dateKey).reports.push(r);
+        });
+        return Array.from(map.values()).sort((a, b) => String(b.date_key).localeCompare(String(a.date_key)));
+    }
+
     function loadReports() {
         const stockCode = document.getElementById('stock-code').value.trim();
         if (!stockCode || stockCode.length !== 6 || !/^\d+$/.test(stockCode)) {
@@ -2617,34 +2642,67 @@
         }
         document.getElementById('report-content-old').style.display = 'none';
         document.getElementById('report-list').style.display = 'block';
+        const container = document.getElementById('reports-container-old');
 
         fetch(`/api/reports/${stockCode}`)
         .then(response => response.json())
         .then(data => {
             if (data.success) {
-                if (data.reports.length === 0) {
-                    document.getElementById('reports-container-old').innerHTML = '<div class="alert alert-info">该股票暂无分析报告</div>';
+                const groups = _groupReportsByDate(data);
+                if (groups.length === 0) {
+                    const subCnt = Number(data.sub_report_count || 0);
+                    if (subCnt > 0) {
+                        container.innerHTML = `
+                            <div class="alert alert-info d-flex flex-wrap justify-content-between align-items-center gap-2 mb-0">
+                                <span>该股票暂无完整分析总报告（当前已有 ${subCnt} 份单维度子报告保存在报告归档中心）</span>
+                                <button type="button" class="btn-wb-secondary btn-sm" onclick="openCurrentStockInArchive()">前往报告归档中心查看</button>
+                            </div>
+                        `;
+                    } else {
+                        container.innerHTML = '<div class="alert alert-info mb-0">该股票暂无完整分析总报告</div>';
+                    }
                 } else {
-                    document.getElementById('reports-container-old').innerHTML = data.reports.map(report => `
-                        <div class="finder-item d-flex justify-content-between align-items-center" onclick="viewReport('${report.path}')">
-                            <span class="fw-semibold code-font">${escapeHtml(report.name)}</span>
-                            <small class="text-muted">${(report.size / 1024).toFixed(1)} KB</small>
+                    container.innerHTML = groups.map(group => `
+                        <div class="report-date-group">
+                            <div class="report-date-header">
+                                <span>📅 ${escapeHtml(group.date)}</span>
+                                <span class="small text-muted">${group.reports.length} 份总报告</span>
+                            </div>
+                            ${group.reports.map(report => {
+                                const label = report.label || report.name;
+                                const icon = report.report_type === 'final_decision' ? '🧠' : '📑';
+                                const titleText = `${group.date} · ${label}`;
+                                return `
+                                    <div class="finder-item d-flex justify-content-between align-items-center"
+                                         data-path="${escapeHtml(report.path)}"
+                                         data-title="${escapeHtml(titleText)}"
+                                         onclick="viewReport(this.dataset.path, this.dataset.title)">
+                                        <div class="min-w-0">
+                                            <div class="fw-semibold">${icon} ${escapeHtml(label)}</div>
+                                            <div class="text-muted code-font" style="font-size: 11px;">
+                                                ${escapeHtml(report.name)}${report.time_str ? ` · ${escapeHtml(report.time_str)}` : ''}
+                                            </div>
+                                        </div>
+                                        <small class="text-muted flex-shrink-0 ms-2">${(report.size / 1024).toFixed(1)} KB</small>
+                                    </div>
+                                `;
+                            }).join('')}
                         </div>
                     `).join('');
                 }
             } else {
-                document.getElementById('reports-container-old').innerHTML = `<div class="alert alert-danger">${escapeHtml(data.message)}</div>`;
+                container.innerHTML = `<div class="alert alert-danger">${escapeHtml(data.message)}</div>`;
             }
         })
         .catch(error => {
-            document.getElementById('reports-container-old').innerHTML = `<div class="alert alert-danger">加载报告失败：${escapeHtml(error.message)}</div>`;
+            container.innerHTML = `<div class="alert alert-danger">加载报告失败：${escapeHtml(error.message)}</div>`;
         });
     }
 
-    function viewReport(reportPath) {
+    function viewReport(reportPath, displayTitle) {
         document.getElementById('report-list').style.display = 'none';
         document.getElementById('report-content-old').style.display = 'block';
-        document.getElementById('report-title').textContent = reportPath.split('/').pop();
+        document.getElementById('report-title').textContent = displayTitle || reportPath.split('/').pop();
 
         fetch(`/api/report/${reportPath}`)
         .then(response => response.json())
@@ -2694,7 +2752,7 @@
         .then(data => {
             if (data.success) {
                 if (wbActiveTaskState && wbActiveTaskState.taskKey === 'ai-quick') wbActiveTaskState.taskId = data.task_id;
-                pollQuickTaskStatus(data.task_id, stockCode);
+                pollQuickTaskStatus(data.task_id, stockCode, strategyMode);
             } else if (data.task_conflict && data.active_task) {
                 wbSetGlobalTask('ai-quick', '', false);
                 document.getElementById('quick-task-status').style.display = 'none';
@@ -2711,7 +2769,7 @@
         });
     }
 
-    function pollQuickTaskStatus(taskId, stockCode) {
+    function pollQuickTaskStatus(taskId, stockCode, strategyMode = '') {
         const statusContent = document.getElementById('quick-status-content');
         fetch(`/api/quick_task_status/${taskId}`)
         .then(response => response.json())
@@ -2734,11 +2792,11 @@
                     const mc = document.getElementById('quick-message-container');
                     if (mc) mc.scrollTop = mc.scrollHeight;
                 }, 80);
-                setTimeout(() => pollQuickTaskStatus(taskId, stockCode), 2000);
+                setTimeout(() => pollQuickTaskStatus(taskId, stockCode, strategyMode), 2000);
             } else if (data.status === 'completed') {
                 if (typeof wbSetGlobalTask === 'function') wbSetGlobalTask('ai-quick', '', false);
                 statusContent.innerHTML = `<div class="alert alert-success py-2">✅ 快速技术研判完成</div>`;
-                setTimeout(() => loadQuickReport(stockCode), 400);
+                setTimeout(() => loadQuickReport(stockCode, strategyMode), 400);
             } else if (data.status === 'failed') {
                 if (typeof wbSetGlobalTask === 'function') wbSetGlobalTask('ai-quick', '', false);
                 let messages = data.messages || [];
@@ -2755,9 +2813,11 @@
         });
     }
 
-    function loadQuickReport(stockCode) {
+    function loadQuickReport(stockCode, strategyMode = '') {
         document.getElementById('quick-report').style.display = 'block';
-        fetch(`/api/quick_report/${stockCode}`)
+        const mode = strategyMode || (document.querySelector('input[name="strategy-mode"]:checked')?.value || '');
+        const query = mode ? `?strategy_mode=${encodeURIComponent(mode)}` : '';
+        fetch(`/api/quick_report/${stockCode}${query}`)
         .then(response => response.json())
         .then(data => {
             if (data.success) {
@@ -3312,17 +3372,44 @@
         .then(response => response.json())
         .then(data => {
             if (data.success) {
-                if (data.reports.length === 0) {
+                const groups = _groupReportsByDate(data);
+                const flatReports = Array.isArray(data.reports) ? data.reports : [];
+                if (groups.length === 0 || flatReports.length === 0) {
                     reportsContainer.innerHTML = '<div class="text-muted small py-3 text-center">该股票暂无分析报告</div>';
                 } else {
-                    reportsContainer.innerHTML = data.reports.map((report, idx) => `
-                        <div class="finder-item archive-rep-item ${idx === 0 ? 'active' : ''}"
-                             onclick="selectArchiveReportItem(this, '${report.path}')">
-                            <div class="small fw-semibold text-break">${escapeHtml(report.name)}</div>
-                            <div class="text-muted" style="font-size:11px;">${(report.size / 1024).toFixed(1)} KB</div>
+                    const defaultReport = flatReports.find(r => r.is_summary)
+                        || (groups[0] && groups[0].reports && groups[0].reports[0])
+                        || flatReports[0];
+                    const defaultPath = defaultReport ? defaultReport.path : '';
+
+                    reportsContainer.innerHTML = groups.map(group => `
+                        <div class="report-date-group">
+                            <div class="report-date-header">
+                                <span>📅 ${escapeHtml(group.date)}</span>
+                                <span class="small text-muted">${group.reports.length} 份</span>
+                            </div>
+                            ${group.reports.map(report => {
+                                const isDefault = report.path === defaultPath;
+                                const roleBadge = report.is_summary
+                                    ? '<span class="report-role-badge is-summary">总报告</span>'
+                                    : '<span class="report-role-badge">子报告</span>';
+                                const label = report.label || report.name;
+                                return `
+                                    <div class="finder-item archive-rep-item ${isDefault ? 'active' : ''}"
+                                         data-path="${escapeHtml(report.path)}"
+                                         onclick="selectArchiveReportItem(this, this.dataset.path)">
+                                        <div class="d-flex justify-content-between align-items-center gap-1">
+                                            <span class="small fw-semibold text-break">${escapeHtml(label)}</span>
+                                            ${roleBadge}
+                                        </div>
+                                        <div class="text-muted text-break code-font" style="font-size:11px;">${escapeHtml(report.name)}</div>
+                                        <div class="text-muted" style="font-size:11px;">${(report.size / 1024).toFixed(1)} KB${report.time_str ? ` · ${escapeHtml(report.time_str)}` : ''}</div>
+                                    </div>
+                                `;
+                            }).join('')}
                         </div>
                     `).join('');
-                    viewStockReport(data.reports[0].path);
+                    if (defaultPath) viewStockReport(defaultPath);
                 }
             } else {
                 reportsContainer.innerHTML = `<div class="alert alert-danger py-2">${escapeHtml(data.message)}</div>`;
@@ -4279,6 +4366,100 @@
         return payload.data.filter(r => isNewEntrySelectionRow(r, payload.data_asof));
     }
 
+    function buildFrontRunCardHtml(frontRun, filterKw = '') {
+        if (!frontRun || typeof frontRun !== 'object') return '';
+        const allItems = Array.isArray(frontRun.candidates) ? frontRun.candidates : [];
+        const kw = String(filterKw || '').trim().toLowerCase();
+        const items = kw
+            ? allItems.filter(it => (
+                String(it.ticker || '').toLowerCase().includes(kw) ||
+                String(it.name || '').toLowerCase().includes(kw)
+            ))
+            : allItems;
+        const poolCnt = Number(frontRun.screened_pool_count || 0);
+
+        let html = `
+            <div class="wb-card mt-3" style="border-left: 3px solid #f59e0b;">
+                <div class="wb-card-header">
+                    <div>
+                        <div class="wb-card-title d-flex align-items-center gap-2 flex-wrap">
+                            <span>⚡ 15m 抢跑备选</span>
+                            <span class="sig-badge" style="background: rgba(245, 158, 11, 0.14); color: #d97706; border: 1px solid rgba(245, 158, 11, 0.35);">
+                                仅供参考 · 最多 3 只 · 不计入回测绩效
+                            </span>
+                        </div>
+                        <div class="wb-card-desc">从初筛蓄势池（${poolCnt} 只）经 15m 结构检验筛出（宁缺毋滥，不硬凑名单）</div>
+                    </div>
+                </div>`;
+
+        if (frontRun.degraded && allItems.length === 0) {
+            html += `<div class="alert alert-warning py-2 mb-0 small">15m 细粒度行情网络受限，本轮抢跑备选扫描已自动跳过（主选股结果不受影响）。</div>`;
+        } else if (allItems.length === 0) {
+            html += `<div class="text-muted small py-2">今日初筛蓄势池经 15m 量价结构检验后，暂无满足条件的抢跑备选（宁缺毋滥，不硬凑名单）。</div>`;
+        } else if (items.length === 0) {
+            html += `<div class="text-muted small py-2">当前搜索关键词下无匹配的抢跑备选。</div>`;
+        } else {
+            html += `
+                <div class="wb-table-wrap">
+                    <table class="wb-table">
+                        <thead>
+                            <tr>
+                                <th>股票代码</th>
+                                <th>收盘价 / 当日涨跌</th>
+                                <th>抢跑评分</th>
+                                <th>15m 关键支撑</th>
+                                <th>15m 共振依据与日线差项</th>
+                                <th>联动操作</th>
+                            </tr>
+                        </thead>
+                        <tbody>`;
+
+            items.forEach(item => {
+                const rawCode = String(item.ticker || '').trim();
+                const normCode = normalizeTickerClient(rawCode);
+                const watched = wbWatchlistMap.has(normCode);
+                const displayName = item.name || wbWatchlistMap.get(normCode) || '';
+                const pct = item.pct_change;
+                const pctHtml = (pct !== null && pct !== undefined && !isNaN(Number(pct)))
+                    ? `<span class="${Number(pct) >= 0 ? 'ret-pos' : 'ret-neg'} ms-1">${Number(pct) >= 0 ? '+' : ''}${Number(pct).toFixed(2)}%</span>`
+                    : '';
+                const scoreText = `${Number(item.front_run_score || 0).toFixed(1)} 分`;
+                const supText = (item.support_15m !== null && item.support_15m !== undefined)
+                    ? Number(item.support_15m).toFixed(2)
+                    : '--';
+                const tags = Array.isArray(item.reason_tags) ? item.reason_tags : [];
+                const tagsHtml = tags.map(t => `<span class="sig-badge sig-watch me-1 mb-1" style="font-size:11px;">${escapeHtml(t)}</span>`).join('');
+                const gapHint = item.daily_gap_hint
+                    ? `<div class="small text-muted mt-1">${escapeHtml(item.daily_gap_hint)}</div>`
+                    : '';
+                const watchBtnHtml = watched
+                    ? `<span class="sig-badge sig-hold" style="font-size:11.5px;">★ 已关注</span>`
+                    : `<button class="btn-wb-ghost" onclick="quickAddStockToWatchlist('${escapeHtml(normCode)}')">+ 加关注</button>`;
+
+                html += `
+                    <tr>
+                        <td><span class="stock-code-pill">${escapeHtml(rawCode)}</span> ${displayName ? `<span class="small text-muted ms-1">${escapeHtml(displayName)}</span>` : ''}</td>
+                        <td class="code-font">${Number(item.close || 0).toFixed(2)}${pctHtml}</td>
+                        <td><span class="sig-badge" style="background: rgba(245, 158, 11, 0.16); color: #b45309; font-weight: 600;">${escapeHtml(scoreText)}</span></td>
+                        <td class="code-font">${escapeHtml(supText)}</td>
+                        <td>${tagsHtml}${gapHint}</td>
+                        <td>
+                            <div class="d-flex align-items-center gap-1 flex-nowrap">
+                                ${watchBtnHtml}
+                                <button class="btn-wb-ghost" onclick="showAiAnalysisHub('quick', '${escapeHtml(normCode)}')">⚡ 快速研判</button>
+                                <button class="btn-wb-ghost" onclick="showAiAnalysisHub('full', '${escapeHtml(normCode)}')">🧠 完整决策</button>
+                            </div>
+                        </td>
+                    </tr>`;
+            });
+
+            html += `</tbody></table></div>`;
+        }
+
+        html += `</div>`;
+        return html;
+    }
+
     function renderSelectionResult(data) {
         const view = document.getElementById('selection-result-content');
         document.getElementById('selection-result').style.display = 'block';
@@ -4355,83 +4536,87 @@
                     ' 只：' + escapeHtml(data.excluded_bj.join(', ')) + '</div>';
             }
 
+            const filterKw = (document.getElementById('selection-search-input')?.value || '').trim().toLowerCase();
+            let resultHtml = metaHtml;
+
             if (newRows.length === 0) {
                 const byproductHint = filteredByproductCnt > 0
                     ? `（已自动过滤 ${filteredByproductCnt} 只早期入场、今日仅重过初筛的存量持仓副产物）`
                     : '';
-                view.innerHTML = metaHtml + `<div class="alert alert-info mb-0">交易日 ${escapeHtml(fmtAsof)} 暂无当日新触发入场信号的股票${escapeHtml(byproductHint)}。</div>`;
-                return;
-            }
+                resultHtml += `<div class="alert alert-info mb-0">交易日 ${escapeHtml(fmtAsof)} 暂无当日新触发入场信号的股票${escapeHtml(byproductHint)}。</div>`;
+            } else {
+                const allColumns = Object.keys(newRows[0]);
+                const displayCols = ['股票代码', '入场日期', '入场价格', '当前日期', '当前价格', '处理时间'];
+                const columns = displayCols.filter(c => allColumns.includes(c));
 
-            const allColumns = Object.keys(newRows[0]);
-            const displayCols = ['股票代码', '入场日期', '入场价格', '当前日期', '当前价格', '处理时间'];
-            const columns = displayCols.filter(c => allColumns.includes(c));
-
-            const filterKw = (document.getElementById('selection-search-input')?.value || '').trim().toLowerCase();
-            let rows = newRows.filter(r => {
-                if (!filterKw) return true;
-                return String(r['股票代码'] || '').toLowerCase().includes(filterKw);
-            });
-
-            if (wbSelectionSort.col) {
-                const sc = wbSelectionSort.col;
-                const dir = wbSelectionSort.asc ? 1 : -1;
-                rows = [...rows].sort((a, b) => {
-                    const na = parseFloat(a[sc]), nb = parseFloat(b[sc]);
-                    if (!isNaN(na) && !isNaN(nb) && !isDateCol(sc) && !isCodeCol(sc)) return (na - nb) * dir;
-                    return String(a[sc] || '').localeCompare(String(b[sc] || '')) * dir;
+                let rows = newRows.filter(r => {
+                    if (!filterKw) return true;
+                    return String(r['股票代码'] || '').toLowerCase().includes(filterKw);
                 });
-            }
 
-            let resultHtml = metaHtml;
-            if (filteredByproductCnt > 0) {
-                resultHtml += `<div class="text-muted small mb-2">仅展示当日新入场 ${newRows.length} 只（已自动隐藏 ${filteredByproductCnt} 只早期入场的存量副产物）</div>`;
-            }
+                if (wbSelectionSort.col) {
+                    const sc = wbSelectionSort.col;
+                    const dir = wbSelectionSort.asc ? 1 : -1;
+                    rows = [...rows].sort((a, b) => {
+                        const na = parseFloat(a[sc]), nb = parseFloat(b[sc]);
+                        if (!isNaN(na) && !isNaN(nb) && !isDateCol(sc) && !isCodeCol(sc)) return (na - nb) * dir;
+                        return String(a[sc] || '').localeCompare(String(b[sc] || '')) * dir;
+                    });
+                }
 
-            resultHtml += '<div class="wb-table-wrap"><table class="wb-table"><thead><tr>';
-            columns.forEach(col => {
-                const arrow = wbSelectionSort.col === col ? (wbSelectionSort.asc ? ' ↑' : ' ↓') : '';
-                resultHtml += `<th class="sortable" onclick="toggleSelectionSort('${col}')">${escapeHtml(col)}${arrow}</th>`;
-            });
-            resultHtml += '<th>信号状态</th><th>联动操作</th></tr></thead><tbody>';
+                if (filteredByproductCnt > 0) {
+                    resultHtml += `<div class="text-muted small mb-2">仅展示当日新入场 ${newRows.length} 只（已自动隐藏 ${filteredByproductCnt} 只早期入场的存量副产物）</div>`;
+                }
 
-            rows.forEach(row => {
-                const rawCode = String(row['股票代码'] || '').trim();
-                const normCode = normalizeTickerClient(rawCode);
-                const watched = wbWatchlistMap.has(normCode);
-                const knownName = wbWatchlistMap.get(normCode) || '';
-
-                resultHtml += '<tr>';
+                resultHtml += '<div class="wb-table-wrap"><table class="wb-table"><thead><tr>';
                 columns.forEach(col => {
-                    if (isCodeCol(col)) {
-                        resultHtml += `<td><span class="stock-code-pill">${escapeHtml(rawCode)}</span> ${knownName ? `<span class="small text-muted ms-1">${escapeHtml(knownName)}</span>` : ''}</td>`;
-                    } else if (isPercentCol(col)) {
-                        const num = parseFloat(row[col]);
-                        const cls = !isNaN(num) ? (num >= 0 ? 'ret-pos code-font' : 'ret-neg code-font') : 'code-font';
-                        resultHtml += `<td class="${cls}">${escapeHtml(formatCell(col, row[col]))}</td>`;
-                    } else {
-                        resultHtml += `<td class="code-font">${escapeHtml(formatCell(col, row[col]))}</td>`;
-                    }
+                    const arrow = wbSelectionSort.col === col ? (wbSelectionSort.asc ? ' ↑' : ' ↓') : '';
+                    resultHtml += `<th class="sortable" onclick="toggleSelectionSort('${col}')">${escapeHtml(col)}${arrow}</th>`;
+                });
+                resultHtml += '<th>信号状态</th><th>联动操作</th></tr></thead><tbody>';
+
+                rows.forEach(row => {
+                    const rawCode = String(row['股票代码'] || '').trim();
+                    const normCode = normalizeTickerClient(rawCode);
+                    const watched = wbWatchlistMap.has(normCode);
+                    const knownName = wbWatchlistMap.get(normCode) || '';
+
+                    resultHtml += '<tr>';
+                    columns.forEach(col => {
+                        if (isCodeCol(col)) {
+                            resultHtml += `<td><span class="stock-code-pill">${escapeHtml(rawCode)}</span> ${knownName ? `<span class="small text-muted ms-1">${escapeHtml(knownName)}</span>` : ''}</td>`;
+                        } else if (isPercentCol(col)) {
+                            const num = parseFloat(row[col]);
+                            const cls = !isNaN(num) ? (num >= 0 ? 'ret-pos code-font' : 'ret-neg code-font') : 'code-font';
+                            resultHtml += `<td class="${cls}">${escapeHtml(formatCell(col, row[col]))}</td>`;
+                        } else {
+                            resultHtml += `<td class="code-font">${escapeHtml(formatCell(col, row[col]))}</td>`;
+                        }
+                    });
+
+                    resultHtml += `<td><span class="sig-badge sig-entry">🔴 当日新入场</span></td>`;
+
+                    const watchBtnHtml = watched
+                        ? `<span class="sig-badge sig-hold" style="font-size:11.5px;">★ 已关注</span>`
+                        : `<button class="btn-wb-ghost" onclick="quickAddStockToWatchlist('${escapeHtml(normCode)}')">+ 加关注</button>`;
+
+                    resultHtml += `
+                        <td>
+                            <div class="d-flex align-items-center gap-1 flex-nowrap">
+                                ${watchBtnHtml}
+                                <button class="btn-wb-ghost" onclick="showAiAnalysisHub('quick', '${escapeHtml(normCode)}')">⚡ 快速研判</button>
+                                <button class="btn-wb-ghost" onclick="showAiAnalysisHub('full', '${escapeHtml(normCode)}')">🧠 完整决策</button>
+                            </div>
+                        </td>
+                    </tr>`;
                 });
 
-                resultHtml += `<td><span class="sig-badge sig-entry">🔴 当日新入场</span></td>`;
+                resultHtml += '</tbody></table></div>';
+            }
 
-                const watchBtnHtml = watched
-                    ? `<span class="sig-badge sig-hold" style="font-size:11.5px;">★ 已关注</span>`
-                    : `<button class="btn-wb-ghost" onclick="quickAddStockToWatchlist('${escapeHtml(normCode)}')">+ 加关注</button>`;
-
-                resultHtml += `
-                    <td>
-                        <div class="d-flex align-items-center gap-1 flex-nowrap">
-                            ${watchBtnHtml}
-                            <button class="btn-wb-ghost" onclick="showAiAnalysisHub('quick', '${escapeHtml(normCode)}')">⚡ 快速研判</button>
-                            <button class="btn-wb-ghost" onclick="showAiAnalysisHub('full', '${escapeHtml(normCode)}')">🧠 完整决策</button>
-                        </div>
-                    </td>
-                </tr>`;
-            });
-
-            resultHtml += '</tbody></table></div>';
+            if (data.front_run) {
+                resultHtml += buildFrontRunCardHtml(data.front_run, filterKw);
+            }
             view.innerHTML = resultHtml;
         } else {
             if (kpiCount) { kpiCount.textContent = '0 只'; kpiCount.className = 'kpi-value'; }

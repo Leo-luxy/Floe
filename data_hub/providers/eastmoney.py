@@ -18,6 +18,7 @@ import pandas as pd
 
 from data_hub import market_cache
 from data_hub.providers import (
+    normalize_kline_15m_df,
     normalize_ticker,
     recent_quarter_dates,
     to_em_secid,
@@ -820,3 +821,60 @@ def fetch_main_shareholders_sina_compat(ticker: str, max_periods: int = 8) -> pd
     out["share_type"] = df.get("SHARES_TYPE", "")
     out["announcement_date"] = df.get("PUBLISH_DATE", pd.Series("", index=df.index)).astype(str).str[:10]
     return out.reset_index(drop=True)
+
+
+# ============================================================
+# 10. 个股 15 分钟 K 线（备选二，原生前复权 fqt=1）
+# ============================================================
+def fetch_stock_kline_15m(symbol: str, datalen: int = 240) -> pd.DataFrame:
+    """从东方财富 push2his 获取 15 分钟前复权 K 线，klines 列序为 dt,open,close,high,low,vol_lots,amount。"""
+    full_code, _, exch = normalize_ticker(symbol)
+    if exch == "bj":
+        raise ValueError(f"北交所暂不支持 15m 抓取: {full_code}")
+    limit = max(32, int(datalen))
+    payload = get_transport().request_json(
+        "https://push2his.eastmoney.com/api/qt/stock/kline/get",
+        params={
+            "secid": to_em_secid(full_code),
+            "fields1": "f1,f2,f3,f4,f5,f6",
+            "fields2": "f51,f52,f53,f54,f55,f56,f57",
+            "klt": "15",
+            "fqt": "1",
+            "end": "20500101",
+            "lmt": str(limit),
+        },
+        headers={"Referer": "https://quote.eastmoney.com/"},
+        timeout=10.0,
+    )
+    data = payload.get("data") if isinstance(payload, dict) else None
+    klines = data.get("klines") if isinstance(data, dict) else None
+    if not isinstance(klines, list) or not klines:
+        raise ValueError(f"东方财富 15m K线返回为空: {full_code}")
+
+    parsed: List[Dict[str, Any]] = []
+    for line in klines:
+        parts = str(line or "").split(",")
+        if len(parts) < 6:
+            continue
+        dt_fmt = parts[0].strip()[:16]
+        if len(dt_fmt) != 16:
+            continue
+        try:
+            o_val = float(parts[1])
+            c_val = float(parts[2])
+            h_val = float(parts[3])
+            l_val = float(parts[4])
+            vol_shares = float(parts[5]) * 100.0
+            amt_val = float(parts[6]) if len(parts) > 6 and parts[6] else ((o_val + h_val + l_val + c_val) / 4.0) * vol_shares
+        except Exception:
+            continue
+        parsed.append({
+            "datetime": dt_fmt,
+            "open": o_val,
+            "high": h_val,
+            "low": l_val,
+            "close": c_val,
+            "volume": vol_shares,
+            "amount": amt_val,
+        })
+    return normalize_kline_15m_df(parsed, datalen=limit, symbol=full_code)

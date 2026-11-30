@@ -14,10 +14,12 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # 子目录脚本：以脚本方式运行时 sys.path[0] 是脚本所在目录，不含项目根。
 ENTRYPOINTS = [
     ('stocks_filter/step1_daily.py', 'stocks_filter'),
+    ('stocks_filter/step5_front_run.py', 'stocks_filter'),
     ('trend_following_backtest.py', '.'),
     ('stocks_filter/batch_backtest_filter.py', 'stocks_filter'),
     ('daily/stock_daily_indicator_calculator.py', 'daily'),
     ('daily/strategy_optimization.py', 'daily'),
+    ('intraday_15m.py', '.'),
 ]
 
 

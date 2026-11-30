@@ -22,8 +22,10 @@ except ImportError:
     DATA_DIR = "./data"
 
 class StockTechnicalTrendAnalyzer:
-    def __init__(self, file_path):
+    def __init__(self, file_path, include_15m=False, intraday_dir=None):
         self.file_path = file_path
+        self.include_15m = bool(include_15m)
+        self.intraday_dir = intraday_dir
         self.data = None
         self.ticker = None
         self.recent_data = None
@@ -37,6 +39,7 @@ class StockTechnicalTrendAnalyzer:
         self.indicator_changes = {}
         self.risk_metrics = {}
         self.multi_timeframe = {}
+        self.intraday_15m = None
         self.consistency_score = 0.0
 
     # ---------- 工具函数 ----------
@@ -1350,12 +1353,42 @@ class StockTechnicalTrendAnalyzer:
             price_action['volatility_regime'] = None
         return price_action
 
+    def _load_intraday_15m_summary(self):
+        """当启用 --include-15m 时，加载并提炼 15 分钟细粒度结构摘要（带 5 日新鲜度保护）。"""
+        if not self.include_15m or not self.ticker:
+            return None
+        try:
+            import intraday_15m
+            csv_path = intraday_15m.get_stock_15m_path(self.ticker, self.intraday_dir)
+            df_15m = intraday_15m._read_local_15m(csv_path)
+            if df_15m is None or df_15m.empty:
+                return None
+            summary = intraday_15m.analyze_15m_structure(df_15m)
+            if not summary:
+                return None
+            last_daily = str(self.meta.get('last_date') or '')[:10]
+            last_15m = str(summary.get('last_date') or '')[:10]
+            if last_daily and last_15m:
+                d_daily = pd.to_datetime(last_daily, errors='coerce')
+                d_15m = pd.to_datetime(last_15m, errors='coerce')
+                if pd.notna(d_daily) and pd.notna(d_15m):
+                    if abs((d_daily - d_15m).days) > 5:
+                        print(f"提示: 15m 数据日期 ({last_15m}) 与日线 ({last_daily}) 相差超过 5 天，跳过注入")
+                        return None
+            return summary
+        except Exception as exc:
+            print(f"提示: 加载 15m 结构摘要失败（降级为纯日线）: {exc}")
+            return None
+
     def generate_trend_report(self):
         """生成最终报告JSON（包含新增结构化字段）"""
         # 计算额外指标
         price_action = self.compute_price_action()
         indicator_labels = self.generate_indicator_labels()
         market_snapshot = self.generate_market_snapshot()
+        self.intraday_15m = self._load_intraday_15m_summary()
+        if self.intraday_15m:
+            self.multi_timeframe['intraday_15m_trend'] = self.intraday_15m.get('trend_15m', 'CONSOLIDATION')
         
         # 优化trend_scores为trend_confidence，并降低小数精度
         # 确保has_divergence与multi_timeframe.divergence保持一致
@@ -1429,6 +1462,8 @@ class StockTechnicalTrendAnalyzer:
             'consistency_score': self.consistency_score,
             'market_snapshot': market_snapshot
         }
+        if self.intraday_15m:
+            report['intraday_15m'] = self.intraday_15m
         # 递归转换所有 numpy 类型为 Python 原生类型
         return self._convert_to_native(report)
 
@@ -1477,6 +1512,7 @@ def main():
     import argparse
     parser = argparse.ArgumentParser(description="分析股票技术指标趋势")
     parser.add_argument('--ticker', help="股票代码，例如：002384.SZ")
+    parser.add_argument('--include-15m', action='store_true', help="注入近15个交易日15分钟结构化摘要（供短线/波段快速研判）")
     args = parser.parse_args()
 
     if args.ticker:
@@ -1494,7 +1530,7 @@ def main():
     file_path = f'{DATA_DIR}/{ticker}/{ticker}_indicators.csv'
     print(f"分析股票: {ticker}, 数据文件: {file_path}")
 
-    analyzer = StockTechnicalTrendAnalyzer(file_path)
+    analyzer = StockTechnicalTrendAnalyzer(file_path, include_15m=args.include_15m)
     analyzer.run_analysis()
 
 if __name__ == "__main__":

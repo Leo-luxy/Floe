@@ -1,3 +1,46 @@
+# v2.2.0 — 15m 细粒度行情与抢跑备选侧轨 · 个股研判周期独立命名与结果置顶 · 完整分析按日期分块与旧子报告自动清理
+
+> 🚀 核心主题：**引入 15 分钟细粒度行情路由与「15m 抢跑备选」选股侧轨，重塑快速研判与完整五维报告的阅读与归档体验（短/中/长线独立命名与结果置顶、按生成日期分块展示总报告、自动清理历史旧子报告），并修复回测补算引发的选股误报与快速研判非核心接口阻断问题**。
+
+---
+
+## 🆕 新增
+
+- **15 分钟细粒度行情路由与日内结构分析（`data_hub`, `intraday_15m.py`, `calculate_technical_trend_ds.py`）**：
+  - 在 `data_hub` 注册 `stock_kline_15m` 能力，集成腾讯、新浪与东方财富三源自动容灾切换。
+  - 新增 `intraday_15m.py`，将 15m K 线物理隔离存储在 `data_intraday/15m/`（自动对齐日线前复权价格、限留近 15 个交易日/240 根并自动清理冷门过期文件），提炼 15m 趋势方向、均线动量、日内承接分位、尾盘动量与背离等微观结构指标；在短线（`short`）与中线（`medium`）快速研判中自动注入 15m 日内结构。
+- **「15m 抢跑备选」选股侧轨（`stocks_filter/step5_front_run.py`, `selection_result_store.py`, `api/stock_selection.py`, `templates/index.html`, `static/js/i18n.js`）**：
+  - 在市场选股第 4 步之后以非阻塞侧轨从初筛蓄势池中精选 0~3 只满足 15m 量价共振条件的候选标的，独立保存至 `front_run_latest.json` 及每日快照目录 `selection_history/<asof>/front_run.json`，绝不污染 `final_holdings.csv` 与策略回测绩效，并在前端选股结果下方以独立参考卡片呈现。
+
+---
+
+## ⚡ 优化
+
+- **快速研判分周期独立生成与「AI 分析结果」置顶（`analyze_technical_trend.py`, `api/quick_analysis.py`, `api/common.py`, `templates/index.html`）**：
+  - 短期交易（`short`）、中期持仓（`medium`）、长期投资（`long`）的快速研判报告与提示词按周期独立命名保存（`_short_` / `_medium_` / `_long_`），同一交易日内互不覆盖；Markdown 标题与正文显式标明交易周期，并将 `## AI技术趋势分析结果` 提至报告最顶部方便第一眼阅读（原版提示词与全部基础指标明细完整保留）。
+  - `/api/quick_report/<stock_code>` 支持按 `strategy_mode` 精确读取对应周期的最新报告，并向下兼容历史无后缀报告文件。
+- **完整分析按生成日期分块展示总报告 & 归档中心升级（`api/common.py`, `api/analysis.py`, `api/report_viewer.py`, `stock_ai_comprehensive_analyzer.py`, `templates/index.html`, `static/css/workbench.css`）**：
+  - 完整分析面板 `/api/reports/<stock_code>` 默认按生成日期倒序分块仅展示综合总报告（`comprehensive_analysis` / `final_decision`），避免多次运行后与大量子报告混杂；提供一键跳转至「报告归档中心」查看全部单维度子报告。
+  - 当新的完整分析生成最新总报告后，自动清理更早日期的历史旧子报告（仅保留旧日期总报告，完整保护跨午夜同批次运行与后续快速研判），并在命令行与 Web 任务两条链路同时生效。
+  - 报告归档中心 `/api/stock_reports/<stock_code>` 修复原先按类型去重丢失历史日期及遗漏 `peer_comparison` / `final_decision` 的问题，中栏改为独立日期分块卡片展示（带短/中/长线与总/子报告徽章），并默认自动打开最新总报告。
+
+---
+
+## 🐛 修复
+
+- **按内容指纹校验选股结果更新提示，消除策略回测后误报（`api/stock_selection.py`）**：
+  - 当 `qfq.csv` 或 `indicators.csv` 的修改时间晚于选股完成时间时，进一步与 `source_manifest` 中的 `source_sha256` / `indicators_sha256` 比对内容指纹，彻底消除回测补算相同内容指标后误报“数据已更新”的问题。
+- **快速研判日更步骤切换为 `--mode price`（`api/common.py`）**：
+  - 将 `run_quick_task` 第一步从 `check_data_updates.py --mode daily` 改为 `--mode price`，仅更新并核验 K 线行情与技术指标，彻底消除资金流等非快速研判依赖接口偶发断连导致的任务失败。
+
+---
+
+## ✅ 质量
+
+- 回归单元测试扩充至 **362 项**（全部通过），新增 `tests/test_intraday_front_run.py` 与 `tests/test_stock_analysis_reports.py`，完整覆盖 15m 数据对齐与抢跑侧轨、快速研判分周期命名与置顶、总报告按日期分块、旧子报告清理与跨午夜保护以及前端归档默认打开总报告行为。
+
+---
+
 # v2.1.0 — 单任务运行互斥保护 · 动态运行态按钮 · 实时任务冲突进度弹窗与 Homebrew 分发修复
 
 > 🛡️ 核心主题：**引入前后端协同的全局单任务执行锁与实时进度冲突弹窗，彻底杜绝并发触发任务导致的数据指纹竞态或限流失败，并修复 Homebrew Cask 架构声明被哈希更新脚本误覆盖的跨平台分发隐患**。

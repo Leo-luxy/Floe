@@ -7,6 +7,8 @@ from flask import Blueprint, request, jsonify
 
 from .common import (
     get_exchange_suffix,
+    normalize_stock_code,
+    collect_stock_reports,
     analysis_queue,
     task_status,
     get_active_task_info,
@@ -91,25 +93,27 @@ def get_task_status(task_id):
 
 @analysis_bp.route('/reports/<stock_code>')
 def get_reports(stock_code):
-    full_stock_code = stock_code + get_exchange_suffix(stock_code)
+    """获取个股分析报告（默认只返回总报告并按生成日期倒序分组；传 scope=all 返回全部）。"""
+    full_stock_code = normalize_stock_code(stock_code)
     data_dir = os.path.join(DATA_ROOT, full_stock_code)
 
     if not os.path.exists(data_dir):
         return jsonify({'success': False, 'message': '股票数据不存在'})
 
-    reports = []
-    for file in sorted(os.listdir(data_dir), reverse=True):
-        if not file.endswith('.md'):
-            continue
-        file_path = os.path.join(data_dir, file)
-        reports.append({
-            'name': file,
-            'path': os.path.join(full_stock_code, file),
-            'size': os.path.getsize(file_path),
-            'mtime': os.path.getmtime(file_path),
-        })
+    scope = (request.args.get('scope') or 'summary').strip().lower()
+    summary_only = scope != 'all'
+    reports, groups, sub_report_count = collect_stock_reports(
+        data_dir, full_stock_code, summary_only=summary_only
+    )
 
-    return jsonify({'success': True, 'reports': reports})
+    return jsonify({
+        'success': True,
+        'stock_code': full_stock_code,
+        'scope': 'summary' if summary_only else 'all',
+        'reports': reports,
+        'groups': groups,
+        'sub_report_count': sub_report_count,
+    })
 
 
 # 报告读取的安全边界：只允许 data/ 目录内、且扩展名在白名单内的文件

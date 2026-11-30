@@ -1,6 +1,7 @@
 # api/common.py
 # API 模块共享代码：交易所映射、任务队列管理
 import os
+import re
 import sys
 import json
 import signal
@@ -8,6 +9,7 @@ import subprocess
 import time
 import threading
 import queue
+from datetime import datetime
 
 # 添加项目根目录
 project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -56,6 +58,206 @@ def get_exchange_suffix(stock_code: str) -> str:
         return '.SZ'
     else:
         return '.SZ'  # 默认深圳
+
+
+def normalize_stock_code(stock_code: str) -> str:
+    """将 6 位股票代码或已带交易所后缀的代码规范化为 `XXXXXX.SH/SZ/BJ`。"""
+    raw = str(stock_code or '').strip().upper()
+    if raw.endswith(('.SH', '.SZ', '.BJ')):
+        return raw
+    return raw + get_exchange_suffix(raw)
+
+
+# 个股报告类型映射表：(文件前缀关键字, report_type, 中文显示名称, 是否总报告, 组内排序优先级)
+_STOCK_REPORT_TYPE_SPECS = (
+    ('comprehensive_analysis', 'comprehensive_analysis', '股票综合分析总报告（含各子报告）', True, 0),
+    ('final_decision', 'final_decision', '五维两层综合决策报告', True, 1),
+    ('technical_trend_llm_analysis_short', 'technical_trend_llm_analysis_short', '技术趋势 AI 分析（短线）', False, 10),
+    ('technical_trend_llm_analysis_medium', 'technical_trend_llm_analysis_medium', '技术趋势 AI 分析（中线）', False, 11),
+    ('technical_trend_llm_analysis_long', 'technical_trend_llm_analysis_long', '技术趋势 AI 分析（长线）', False, 12),
+    ('technical_trend_llm_analysis_mean_reversion', 'technical_trend_llm_analysis_mean_reversion', '技术趋势 AI 分析（均值回归）', False, 13),
+    ('technical_trend_llm_analysis', 'technical_trend_llm_analysis', '技术趋势 AI 分析', False, 14),
+    ('technical_trend', 'technical_trend', '技术趋势分析', False, 15),
+    ('financial_statements_analysis', 'financial_statements_analysis', '财务报表分析', False, 20),
+    ('financial_analysis', 'financial_analysis', '财务报表分析', False, 20),
+    ('eastmoney_financial_analysis', 'eastmoney_financial_analysis', '东方财富财务分析', False, 21),
+    ('em_financial_analysis', 'em_financial_analysis', '东方财富财务分析', False, 21),
+    ('valuation_analysis', 'valuation_analysis', '估值分析', False, 22),
+    ('fund_flow_analysis', 'fund_flow_analysis', '资金流向分析', False, 23),
+    ('margin_data_analysis', 'margin_data_analysis', '融资融券分析', False, 24),
+    ('performance_analysis', 'performance_analysis', '业绩预告与分红分析', False, 25),
+    ('shareholder_structure_analysis', 'shareholder_structure_analysis', '股东结构分析', False, 26),
+    ('research_reports_analysis', 'research_reports_analysis', '机构研报分析', False, 27),
+    ('peer_comparison', 'peer_comparison', '同行对比分析', False, 28),
+    ('short_strategy_analysis', 'short_strategy_analysis', '短线策略分析', False, 30),
+    ('medium_strategy_analysis', 'medium_strategy_analysis', '中线策略分析', False, 31),
+    ('long_strategy_analysis', 'long_strategy_analysis', '长线策略分析', False, 32),
+    ('strategy_analysis', 'strategy_analysis', '多策略分析', False, 33),
+)
+
+_REPORT_DATE_RE = re.compile(r'_(\d{8})(?:_(\d{6}))?\.md$', re.IGNORECASE)
+
+
+def parse_stock_report_file(full_stock_code: str, filename: str, file_path: str):
+    """解析单个个股 Markdown 报告文件的日期、类型、总/子报告属性与展示标签。"""
+    if not filename.endswith('.md'):
+        return None
+    if not os.path.isfile(file_path):
+        return None
+
+    lower_name = filename.lower()
+    # prompt_info 为早期调试提示词转储，不属于正式分析报告
+    if '_prompt_info_' in lower_name or lower_name.endswith('_prompt.md'):
+        return None
+
+    mtime = os.path.getmtime(file_path)
+    mtime_dt = datetime.fromtimestamp(mtime)
+
+    match = _REPORT_DATE_RE.search(filename)
+    if match:
+        date_key = match.group(1)
+        time_raw = match.group(2)
+        try:
+            date_str = datetime.strptime(date_key, '%Y%m%d').strftime('%Y-%m-%d')
+        except ValueError:
+            date_key = mtime_dt.strftime('%Y%m%d')
+            date_str = mtime_dt.strftime('%Y-%m-%d')
+        if time_raw:
+            time_str = f'{time_raw[0:2]}:{time_raw[2:4]}:{time_raw[4:6]}'
+        else:
+            time_str = mtime_dt.strftime('%H:%M')
+    else:
+        date_key = mtime_dt.strftime('%Y%m%d')
+        date_str = mtime_dt.strftime('%Y-%m-%d')
+        time_str = mtime_dt.strftime('%H:%M')
+
+    # 剥离股票代码前缀和末尾日期后缀，再匹配报告类型
+    core = filename
+    prefix_token = f'{full_stock_code}_'
+    if core.startswith(prefix_token):
+        core = core[len(prefix_token):]
+    core_no_date = re.sub(r'_\d{8}(?:_\d{6})?\.md$', '', core, flags=re.IGNORECASE).lower()
+
+    report_type = 'other'
+    label = filename
+    is_summary = False
+    priority = 99
+    for keyword, rtype, rlabel, rsummary, rprio in _STOCK_REPORT_TYPE_SPECS:
+        if core_no_date == keyword or keyword in core_no_date:
+            report_type = rtype
+            label = rlabel
+            is_summary = rsummary
+            priority = rprio
+            break
+
+    return {
+        'name': filename,
+        'path': f'{full_stock_code}/{filename}',
+        'size': os.path.getsize(file_path),
+        'mtime': mtime,
+        'date': date_str,
+        'date_key': date_key,
+        'time_str': time_str,
+        'report_type': report_type,
+        'label': label,
+        'is_summary': is_summary,
+        'priority': priority,
+    }
+
+
+def collect_stock_reports(data_dir: str, full_stock_code: str, summary_only: bool = False):
+    """收集并按生成日期倒序组织个股报告，返回 (flat_reports, date_groups, sub_report_count)。"""
+    all_items = []
+    for filename in os.listdir(data_dir):
+        file_path = os.path.join(data_dir, filename)
+        parsed = parse_stock_report_file(full_stock_code, filename, file_path)
+        if parsed is not None:
+            all_items.append(parsed)
+
+    sub_report_count = sum(1 for item in all_items if not item['is_summary'])
+    filtered = [item for item in all_items if item['is_summary']] if summary_only else all_items
+
+    filtered.sort(
+        key=lambda r: (
+            -int(r['date_key']),
+            0 if r['is_summary'] else 1,
+            r['priority'],
+            -r['mtime'],
+            r['name'],
+        )
+    )
+
+    groups = []
+    group_map = {}
+    for item in filtered:
+        dkey = item['date_key']
+        if dkey not in group_map:
+            group_obj = {
+                'date': item['date'],
+                'date_key': dkey,
+                'reports': [],
+            }
+            group_map[dkey] = group_obj
+            groups.append(group_obj)
+        group_map[dkey]['reports'].append(item)
+
+    return filtered, groups, sub_report_count
+
+
+def cleanup_old_full_analysis_subreports(
+    data_dir: str,
+    full_stock_code: str,
+    run_started_at: float = None,
+    cross_midnight_window_seconds: int = 4 * 3600,
+) -> list:
+    """当存在最新完整分析总报告时，删除更早日期的旧子报告，仅保留旧日期的总报告。
+
+    保护规则：
+    1. 没有任何总报告（comprehensive_analysis / final_decision）时，不删除任何文件。
+    2. 总报告本身永不删除。
+    3. 最新总报告当日及之后生成的报告（含新快速研判）永不删除。
+    4. 跨午夜单次完整分析（如 23:5x 生成子报告、00:0x 生成总报告）受时间窗或任务起始时间保护，不误删。
+    """
+    if not os.path.isdir(data_dir):
+        return []
+
+    all_items = []
+    for filename in os.listdir(data_dir):
+        file_path = os.path.join(data_dir, filename)
+        parsed = parse_stock_report_file(full_stock_code, filename, file_path)
+        if parsed is not None:
+            all_items.append(parsed)
+
+    summaries = [item for item in all_items if item['is_summary']]
+    if not summaries:
+        return []
+
+    latest_summary = max(summaries, key=lambda r: (r['date_key'], r['mtime']))
+    latest_date_key = latest_summary['date_key']
+    latest_mtime = float(latest_summary['mtime'])
+
+    if run_started_at is not None:
+        cutoff_mtime = min(float(run_started_at) - 60.0, latest_mtime - 60.0)
+    else:
+        cutoff_mtime = latest_mtime - float(cross_midnight_window_seconds)
+
+    removed = []
+    for item in all_items:
+        if item['is_summary']:
+            continue
+        if item['date_key'] >= latest_date_key:
+            continue
+        if float(item['mtime']) >= cutoff_mtime:
+            continue
+        target_path = os.path.join(data_dir, item['name'])
+        try:
+            os.remove(target_path)
+            removed.append(item['name'])
+        except OSError:
+            pass
+
+    removed.sort()
+    return removed
 
 # ============================================================
 # 统一任务队列和状态管理
@@ -526,7 +728,23 @@ def run_analysis_task(task_id: str, stock_code: str, task_type: str):
             ('[综合] AI综合分析', f'python stock_ai_comprehensive_analyzer.py --ticker {full_stock_code}'),
         ]
 
-        _execute_steps(task_id, full_stock_code, steps, label)
+        run_started_at = time.time()
+        ok = _execute_steps(task_id, full_stock_code, steps, label)
+        if ok:
+            try:
+                from config import DATA_DIR as _cfg_data_dir
+                base_data_dir = _cfg_data_dir
+            except Exception:
+                base_data_dir = (_ap.get_data_dir() if _ap is not None else os.path.join(project_root, 'data'))
+            stock_data_dir = os.path.join(base_data_dir, full_stock_code)
+            removed = cleanup_old_full_analysis_subreports(
+                stock_data_dir, full_stock_code, run_started_at=run_started_at
+            )
+            if removed and task_id in task_status:
+                task_status[task_id].setdefault('messages', []).append(
+                    f'🧹 已清理旧日期完整分析子报告 {len(removed)} 份（历史日期仅保留总报告）'
+                )
+                _save_task_status()
     except Exception as e:
         task_status[task_id] = {'status': 'failed', 'progress': 100, 'messages': [f'任务执行失败：{str(e)}']}
         _save_task_status()
@@ -564,11 +782,20 @@ def run_quick_task(task_id: str, stock_code: str, task_type: str, strategy_mode:
             return
 
         label = f"========== 快速分析 · 每日更新（{mode_name}，K线视角: {kline_strategy}） =========="
-        steps = [
-            ('日更K线数据更新', f'python check_data_updates.py --mode daily --ticker {full_stock_code}'),
-            ('计算技术趋势数据', f'python calculate_technical_trend_ds.py --ticker {full_stock_code}'),
-            ('K线技术趋势AI分析', f'python analyze_technical_trend.py --strategy {kline_strategy} --ticker {full_stock_code}'),
-        ]
+        include_15m = strategy_mode in ('short', 'medium')
+        if include_15m:
+            steps = [
+                ('日更K线数据更新', f'python check_data_updates.py --mode price --ticker {full_stock_code}'),
+                ('[采集] 15m细粒度行情', f'python intraday_15m.py --ticker {full_stock_code} --gc', {'critical': False}),
+                ('计算技术趋势数据', f'python calculate_technical_trend_ds.py --ticker {full_stock_code} --include-15m'),
+                ('K线技术趋势AI分析', f'python analyze_technical_trend.py --strategy {kline_strategy} --ticker {full_stock_code}'),
+            ]
+        else:
+            steps = [
+                ('日更K线数据更新', f'python check_data_updates.py --mode price --ticker {full_stock_code}'),
+                ('计算技术趋势数据', f'python calculate_technical_trend_ds.py --ticker {full_stock_code}'),
+                ('K线技术趋势AI分析', f'python analyze_technical_trend.py --strategy {kline_strategy} --ticker {full_stock_code}'),
+            ]
 
         _execute_steps(task_id, full_stock_code, steps, label)
     except Exception as e:

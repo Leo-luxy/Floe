@@ -14,7 +14,7 @@ import pandas as pd
 import requests
 
 import net_guard
-from data_hub.providers import normalize_ticker, to_prefix_symbol
+from data_hub.providers import normalize_kline_15m_df, normalize_ticker, to_prefix_symbol
 from data_hub.transport import get_transport
 
 
@@ -284,3 +284,57 @@ def fetch_market_daily_basic_batch(
         row.pop("quote_date", None)
         ordered.append(row)
     return pd.DataFrame(ordered), ""
+
+
+# ============================================================
+# 4. 个股 15 分钟 K 线
+# ============================================================
+def fetch_stock_kline_15m(symbol: str, datalen: int = 240) -> pd.DataFrame:
+    """从腾讯 ifzq.gtimg.cn 获取 15 分钟 K 线（主源），列序为 [时间,开,收,高,低,量(手)]。"""
+    full_code, _, exch = normalize_ticker(symbol)
+    if exch == "bj":
+        raise ValueError(f"北交所暂不支持 15m 抓取: {full_code}")
+    tx_sym = to_prefix_symbol(full_code)
+    limit = max(32, int(datalen))
+    payload = get_transport().request_json(
+        "https://ifzq.gtimg.cn/appstock/app/kline/mkline",
+        params={"param": f"{tx_sym},m15,,{limit}"},
+        headers={"Referer": "https://gu.qq.com/"},
+        timeout=10.0,
+    )
+    stock_data = ((payload or {}).get("data") or {}).get(tx_sym) or {}
+    bars = stock_data.get("m15") or []
+    if not isinstance(bars, list) or not bars:
+        raise ValueError(f"腾讯 15m K线返回为空: {full_code}")
+
+    parsed: List[Dict[str, Any]] = []
+    for row in bars:
+        if not isinstance(row, (list, tuple)) or len(row) < 6:
+            continue
+        dt_raw = str(row[0] or "").strip()
+        if len(dt_raw) == 12 and dt_raw.isdigit():
+            dt_fmt = f"{dt_raw[:4]}-{dt_raw[4:6]}-{dt_raw[6:8]} {dt_raw[8:10]}:{dt_raw[10:12]}"
+        elif len(dt_raw) >= 16 and "-" in dt_raw:
+            dt_fmt = dt_raw[:16]
+        else:
+            continue
+        try:
+            o_val = float(row[1])
+            c_val = float(row[2])
+            h_val = float(row[3])
+            l_val = float(row[4])
+            # 腾讯分钟线第 6 列单位为手，换算为股
+            vol_shares = float(row[5]) * 100.0
+            amt_val = ((o_val + h_val + l_val + c_val) / 4.0) * vol_shares
+        except Exception:
+            continue
+        parsed.append({
+            "datetime": dt_fmt,
+            "open": o_val,
+            "high": h_val,
+            "low": l_val,
+            "close": c_val,
+            "volume": vol_shares,
+            "amount": amt_val,
+        })
+    return normalize_kline_15m_df(parsed, datalen=limit, symbol=full_code)
