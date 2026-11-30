@@ -8,11 +8,11 @@
 
 <p align="center">
   <b>适合中国宝宝体质的 A 股选股与 AI 量化工作台</b><br>
-  <sub>当前版本：<b>v2.2.0</b> ｜ <a href="https://myfloeapp.com"><b>官方网站</b></a> ｜ <b>中文</b> · <a href="README_EN.md">English</a></sub>
+  <sub>当前版本：<b>v2.2.1</b> ｜ <a href="https://myfloeapp.com"><b>官方网站</b></a> ｜ <b>中文</b> · <a href="README_EN.md">English</a></sub>
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v2.2.0-2563eb.svg" alt="Version">
+  <img src="https://img.shields.io/badge/Version-v2.2.1-2563eb.svg" alt="Version">
   <a href="https://myfloeapp.com"><img src="https://img.shields.io/badge/Website-myfloeapp.com-0ea5e9.svg" alt="Website"></a>
   <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%20%7C%20Linux-0f172a.svg" alt="Platform">
   <img src="https://img.shields.io/badge/Distribution-Desktop%20%7C%20Homebrew%20%7C%20npm%20%7C%20Source-059669.svg" alt="Distribution">
@@ -137,9 +137,9 @@ Tushare 全市场 5000+ 扫描  ──▶   沉淀核心自选标的            
 
 | 操作系统 | 安装包格式 | 安装与首次打开说明 |
 |:---|:---|:---|
-| **macOS**（Apple Silicon / Intel） | `Floe-v2.2.0-macos-*.dmg` | 打开 DMG 将 `Floe.app` 拖入「应用程序」。若首次打开提示“无法验证开发者”，在终端执行一次：<br>`xattr -cr /Applications/Floe.app` |
-| **Windows 10 / 11**（x64） | `Floe-v2.2.0-windows-x64.zip` | 解压后运行目录内的 `Floe.exe`（可右键发送到桌面快捷方式） |
-| **Linux**（Ubuntu 22.04+ 等 x64） | `Floe-v2.2.0-linux-x86_64.AppImage` | 赋予可执行权限后直接运行：<br>`chmod +x Floe-*.AppImage && ./Floe-*.AppImage` |
+| **macOS**（Apple Silicon / Intel） | `Floe-v2.2.1-macos-*.dmg` | 打开 DMG 将 `Floe.app` 拖入「应用程序」。若首次打开提示“无法验证开发者”，在终端执行一次：<br>`xattr -cr /Applications/Floe.app` |
+| **Windows 10 / 11**（x64） | `Floe-v2.2.1-windows-x64.zip` | 解压后运行目录内的 `Floe.exe`（可右键发送到桌面快捷方式） |
+| **Linux**（Ubuntu 22.04+ 等 x64） | `Floe-v2.2.1-linux-x86_64.AppImage` | 赋予可执行权限后直接运行：<br>`chmod +x Floe-*.AppImage && ./Floe-*.AppImage` |
 
 > 💾 **升级不丢数据**：桌面打包版的个人配置、自选股、交易台账与行情缓存全部自动隔离存储在系统用户数据目录（macOS 为 `~/Library/Application Support/Floe`，Windows 为 `%APPDATA%\Floe`，Linux 为 `~/.local/share/floe`），覆盖升级安装包绝不丢失数据。
 
@@ -377,6 +377,7 @@ Floe 内置了 `net_guard.py` 网络守护，默认对东方财富、新浪财�
 
 | 版本 | 日期 | 主要变更 |
 |:---|:---|:---|
+| **v2.2.1** | 2026-11 | 买卖台账双栏布局与整行点选流水交互优化（收窄左侧宽度、股票名称防折行、价格来源标签下置、盈亏金额正负号与数值同行展示、操作列精简为 `n 手明细`）；全面适配深/浅色主题原生滚动条样式；**364 项**回归测试（运行 363 项通过，1 项无本地 `data/` 跳过） |
 | **v2.2.0** | 2026-11 | 新增 15m 细粒度行情路由与「15m 抢跑备选」选股侧轨；快速研判按短/中/长线独立命名与读取、置顶 AI 结论并切换 `--mode price`；完整分析按日期分块展示总报告并自动清理更早日期旧子报告，归档中心默认打开最新总报告；按内容指纹校验选股更新提示消除回测后误报；**362 项**回归测试 |
 | **v2.1.0** | 2026-11 | 新增前后端全局单任务运行互斥保护与 `/api/active_task` 实时状态接口；运行中任务按钮动态显示「正在进行……」加载态，点击其他任务即时弹出实时进度条与快捷跳转弹窗（刷新自动恢复）；修复 Homebrew Cask `arch` 声明被哈希脚本误覆盖的问题；**343 项**回归测试 |
 | **v2.0.3** | 2026-11 | 强制子进程与启动器全局 UTF-8 标准流及 UTF-8/GB18030 双编码解码兜底，彻底修复 Windows 版选股中文乱码与 `batch_backtest_filter.py` 预检编码崩溃（退出码 3）；加固打包态 `config.py` 自动模板兜底；**339 项**回归测试 |
@@ -414,5 +415,5 @@ Floe 内置了 `net_guard.py` 网络守护，默认对东方财富、新浪财�
 **⚖️ 免责声明**：本软件及文档仅为**个人量化研究与技术学习工具**。软件内生成的所有选股名单、回测绩效、AI 分析报告及交易计划**均不构成任何证券投资建议**。股市有风险，入市需谨慎，使用者依据本软件做出的任何投资决策及盈亏后果均由使用者本人独立承担。
 
 <p align="center">
-  <sub>Made with ❤️ for A-Share quantitative investors · <b>Floe v2.2.0</b></sub>
+  <sub>Made with ❤️ for A-Share quantitative investors · <b>Floe v2.2.1</b></sub>
 </p>

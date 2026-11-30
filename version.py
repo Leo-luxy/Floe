@@ -6,7 +6,7 @@ APP_SLOGAN_ZH = "适合中国宝宝体质的 A 股选股软件"
 APP_SLOGAN_EN = "A-Share Screener Tailored for CN Investors"
 APP_DISPLAY_ZH = f"{APP_NAME} · {APP_SLOGAN_ZH}"
 APP_DISPLAY_EN = f"{APP_NAME} · {APP_SLOGAN_EN}"
-APP_VERSION = "2.2.0"
+APP_VERSION = "2.2.1"
 AUTHOR_EMAIL = "luleo856@gmail.com"
 
 GITHUB_REPO = "Leo-luxy/Floe"
@@ -19,14 +19,10 @@ HOMEBREW_TAP = "Leo-luxy/tap"
 HOMEBREW_CASK = "floe"
 NPM_PACKAGE = "@leo-luxy/floe"
 
-RELEASE_CHANGELOG_ZH = """### Floe v2.2.0 更新内容
-- **15 分钟细粒度行情与「15m 抢跑备选」选股侧轨（`intraday_15m.py`, `stocks_filter/step5_front_run.py`, `data_hub`）**：新增 `stock_kline_15m` 多源能力路由（腾讯 / 新浪 / 东财自动容灾切换）与隔离的 `data_intraday/15m/` 滚动缓存（自动对齐前复权并限留近 15 交易日 + 冷门 GC）；在市场选股第 4 步之后非阻塞运行抢跑侧轨精选 0~3 只候选，并在短线/波段快速研判中注入日内结构摘要。
-- **快速研判分周期独立生成、结果置顶与精简刷新**：短线（`short`）、中线（`medium`）、长线（`long`）分别独立命名保存与精确读取，同天互不覆盖；报告中将「AI 技术趋势分析结果」提至首屏最上方，日更步切换为 `--mode price` 消除无关数据断连报错。
-- **完整分析按日期分块总报告 & 归档中心体验升级**：完整分析面板按生成日期倒序分块仅展示总报告，新完整分析完成后自动清理更早日期旧子报告（完整保护历史总报告、跨午夜同批次及最新快速研判）；报告归档中心按日期分块卡片展示并默认打开最新总报告。
-- **选股结果内容指纹校验防误报（`api/stock_selection.py`）**：策略回测补算指标刷写同内容文件时，按 `source_sha256` / `indicators_sha256` 二次核对内容指纹，消除假更新提示。"""
+RELEASE_CHANGELOG_ZH = """### Floe v2.2.1 更新内容
+- **买卖台账双栏布局与整行点选流水优化（`templates/index.html`, `static/css/workbench.css`, `static/js/i18n.js`）**：适度收窄买卖台账左侧录入栏宽度，释放右侧持仓表格宽度以避免股票名称被迫换行；「实时现价」等价格来源标签默认换行置于现价正下方，盈亏金额正负号与数值强制同行展示、盈亏百分比默认换行对齐；操作列简化为 `n 手明细`（移除冗余「流水」按钮），点击任意个股整行区域即可将代码填入左侧并调出原始流水。
+- **深/浅色主题原生滚动条适配（`static/css/workbench.css`）**：为浅色与深色主题配置对应 `color-scheme`、`--scrollbar-*` 与滚动条伪元素样式，页面及内部滚动区域可随当前主题自适应外观。"""
 
-RELEASE_CHANGELOG_EN = """### Floe v2.2.0 Release Highlights
-- **15-Minute Intraday K-Line Feed & Front-Run Watch Sidecar (`intraday_15m.py`, `stocks_filter/step5_front_run.py`)**: Added multi-provider `stock_kline_15m` capability (Tencent/Sina/EastMoney failover), QFQ-aligned rolling 15-day storage under `data_intraday/15m/`, non-blocking 0–3 candidate front-run screening after main selection, and intraday structure injection for short/medium quick AI analysis.
-- **Horizon-Separated Quick Analysis & Conclusion-First Layout**: Quick AI reports now save and resolve independently per horizon (`short`/`medium`/`long`) with `## AI技术趋势分析结果` placed at the top and price-only freshness checks (`--mode price`).
-- **Date-Grouped Summary Reports & Auto-Cleanup of Stale Sub-Reports**: Full Analysis views now display summary reports grouped by generation date and automatically prune older-date sub-reports once a newer summary completes; Report Archive groups entries in date cards and opens the latest summary by default.
-- **Content-Hash Verification for Screener Freshness (`api/stock_selection.py`)**: Compares `source_sha256` / `indicators_sha256` before warning about post-screener file modifications."""
+RELEASE_CHANGELOG_EN = """### Floe v2.2.1 Release Highlights
+- **Trading Ledger Layout & Row-Click UX Refinement (`templates/index.html`, `static/css/workbench.css`, `static/js/i18n.js`)**: Narrowed the left input column of the trading ledger so stock names stay unwrapped in the right table; placed price source labels neatly below the latest price, kept signed PnL amounts on a single line with percentage wrapped beneath, replaced redundant row actions with `N lots`, and made clicking anywhere on a stock row populate the ticker and load its ledger history.
+- **Theme-Aware Scrollbar Styling (`static/css/workbench.css`)**: Added light/dark `color-scheme`, `--scrollbar-*` tokens, and scrollbar rules so page and container scrollbars automatically follow the active theme."""
