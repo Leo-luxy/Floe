@@ -592,11 +592,11 @@
                     <div class="kpi-card">
                         <div class="kpi-label"><span>记账标的统计</span><span>📊 持仓 / 历史总股数</span></div>
                         <div class="kpi-value" id="tr-kpi-stock-cnt">--</div>
-                        <div class="kpi-sub">点击右侧各股可展开每一手明细</div>
+                        <div class="kpi-sub">点击右侧股票行在左侧调出流水</div>
                     </div>
                 </div>
 
-                <div class="split-layout">
+                <div class="split-layout trading-split">
                     <!-- 左栏：新增成交录入 + 单股原始流水核对 -->
                     <div class="wb-card mb-0">
                         <h2 class="wb-card-title mb-1">买卖记录录入</h2>
@@ -659,7 +659,7 @@
                         <div class="wb-card-header">
                             <div>
                                 <h2 class="wb-card-title">分股历史收益与逐手明细</h2>
-                                <p class="wb-card-desc">在持仓部分自动按最新现价核算浮动收益 · 点击任意股票行可展开查看每一手买卖盈亏</p>
+                                <p class="wb-card-desc">在持仓部分自动按最新现价核算浮动收益 · 点击任意股票行在左侧调出流水，点击「n 手明细」展开逐手盈亏</p>
                             </div>
                             <button class="btn-wb-secondary" onclick="loadTradingPortfolioSummary()">🔄 刷新最新现价重算</button>
                         </div>
@@ -2859,6 +2859,22 @@
         showAiAnalysisHub('full', code);
     }
 
+    function syncTradingSelectedRow(code6) {
+        const norm = String(code6 || '').trim();
+        document.querySelectorAll('.trading-stock-row').forEach(tr => {
+            tr.classList.toggle('is-selected', tr.getAttribute('data-code6') === norm);
+        });
+    }
+
+    function selectTradingStockRow(code6) {
+        const cleanCode = String(code6 || '').trim();
+        if (!cleanCode) return;
+        const input = document.getElementById('trading-stock-code');
+        if (input) input.value = cleanCode;
+        syncTradingSelectedRow(cleanCode);
+        loadTradingRecords();
+    }
+
     function toggleTradingStockLots(ticker) {
         if (wbExpandedPortfolioTickers.has(ticker)) {
             wbExpandedPortfolioTickers.delete(ticker);
@@ -2866,11 +2882,13 @@
             wbExpandedPortfolioTickers.add(ticker);
         }
         const subRow = document.getElementById('lot-expand-' + ticker.replace('.', '_'));
-        const arrowEl = document.getElementById('lot-arrow-' + ticker.replace('.', '_'));
+        const btnEl = document.getElementById('lot-arrow-' + ticker.replace('.', '_'));
+        const isOpen = wbExpandedPortfolioTickers.has(ticker);
         if (subRow) {
-            const isOpen = wbExpandedPortfolioTickers.has(ticker);
             subRow.style.display = isOpen ? 'table-row' : 'none';
-            if (arrowEl) arrowEl.textContent = isOpen ? '▴ 收起明细' : arrowEl.getAttribute('data-closed-label');
+        }
+        if (btnEl && btnEl.classList) {
+            btnEl.classList.toggle('is-open', isOpen);
         }
     }
 
@@ -2927,44 +2945,64 @@
                 return;
             }
 
+            const currentCode6 = (document.getElementById('trading-stock-code')?.value || '').trim();
             let tbodyHtml = '';
             stocks.forEach(s => {
                 const safeId = s.ticker.replace('.', '_');
                 const isOpen = wbExpandedPortfolioTickers.has(s.ticker);
-                const closedLabel = `▾ 展开 ${s.lot_count} 手明细`;
+                const lotLabel = `${s.lot_count} 手明细`;
                 const holdBadge = s.holding_shares > 0
                     ? `<span class="sig-badge sig-hold">持仓 ${s.holding_shares} 股</span>`
                     : `<span class="sig-badge sig-watch">已清仓</span>`;
                 const priceInfo = s.holding_shares > 0
-                    ? `<span class="code-font">成本 ${Number(s.avg_hold_cost).toFixed(3)} / 现价 ${Number(s.latest_price ?? 0).toFixed(3)}</span> <span class="text-muted" style="font-size:11px;">(${escapeHtml(s.price_source)})</span>`
-                    : `<span class="text-muted small">全部平仓完毕</span>`;
+                    ? `
+                        <div class="trading-price-cell">
+                            <div class="trading-price-item">
+                                <span class="trading-price-main code-font">成本 ${Number(s.avg_hold_cost).toFixed(3)}</span>
+                            </div>
+                            <span class="trading-price-sep">/</span>
+                            <div class="trading-price-item">
+                                <span class="trading-price-main code-font">现价 ${Number(s.latest_price ?? 0).toFixed(3)}</span>
+                                <span class="trading-price-src">${escapeHtml(s.price_source)}</span>
+                            </div>
+                        </div>
+                    `
+                    : `<span class="text-muted small" style="white-space:nowrap;">全部平仓完毕</span>`;
 
                 const rp = Number(s.realized_pnl) || 0;
                 const up = Number(s.unrealized_pnl) || 0;
                 const tp = Number(s.total_pnl) || 0;
                 const tr = Number(s.total_return_pct) || 0;
+                const isSelected = currentCode6 && currentCode6 === s.code6;
 
                 tbodyHtml += `
-                    <tr style="cursor:pointer;" onclick="toggleTradingStockLots('${escapeHtml(s.ticker)}')">
+                    <tr class="trading-stock-row ${isSelected ? 'is-selected' : ''}"
+                        data-code6="${escapeHtml(s.code6)}"
+                        onclick="selectTradingStockRow(this.dataset.code6)">
                         <td>
-                            <span class="stock-code-pill">${escapeHtml(s.ticker)}</span>
-                            <span class="fw-semibold ms-1">${escapeHtml(s.name || '')}</span>
+                            <div class="trading-stock-cell">
+                                <span class="stock-code-pill">${escapeHtml(s.ticker)}</span>
+                                <span class="fw-semibold">${escapeHtml(s.name || '')}</span>
+                            </div>
                         </td>
-                        <td>${holdBadge}</td>
+                        <td style="white-space:nowrap;">${holdBadge}</td>
                         <td>${priceInfo}</td>
-                        <td class="code-font ${rp > 0 ? 'ret-pos' : (rp < 0 ? 'ret-neg' : '')}">${formatMoneySigned(rp)}</td>
-                        <td class="code-font ${up > 0 ? 'ret-pos' : (up < 0 ? 'ret-neg' : '')}">${s.holding_shares > 0 ? formatMoneySigned(up) : '-'}</td>
+                        <td class="code-font ${rp > 0 ? 'ret-pos' : (rp < 0 ? 'ret-neg' : '')}">
+                            <div class="trading-pnl-cell"><span class="trading-pnl-val">${formatMoneySigned(rp)}</span></div>
+                        </td>
+                        <td class="code-font ${up > 0 ? 'ret-pos' : (up < 0 ? 'ret-neg' : '')}">
+                            <div class="trading-pnl-cell"><span class="trading-pnl-val">${s.holding_shares > 0 ? formatMoneySigned(up) : '-'}</span></div>
+                        </td>
                         <td class="code-font ${tp > 0 ? 'ret-pos' : (tp < 0 ? 'ret-neg' : '')}">
-                            ${formatMoneySigned(tp)} <span class="small">(${tr >= 0 ? '+' : ''}${tr.toFixed(2)}%)</span>
+                            <div class="trading-pnl-cell">
+                                <span class="trading-pnl-val">${formatMoneySigned(tp)}</span>
+                                <span class="trading-pnl-pct">${tr >= 0 ? '+' : ''}${tr.toFixed(2)}%</span>
+                            </div>
                         </td>
                         <td onclick="event.stopPropagation();">
-                            <div class="d-flex gap-1 flex-nowrap">
-                                <button type="button" class="btn-wb-ghost" id="lot-arrow-${safeId}"
-                                        data-closed-label="${closedLabel}"
-                                        onclick="toggleTradingStockLots('${escapeHtml(s.ticker)}')">${isOpen ? '▴ 收起明细' : closedLabel}</button>
-                                <button type="button" class="btn-wb-ghost"
-                                        onclick="document.getElementById('trading-stock-code').value='${escapeHtml(s.code6)}';loadTradingRecords();">流水</button>
-                            </div>
+                            <button type="button" class="btn-wb-ghost trading-lot-btn ${isOpen ? 'is-open' : ''}"
+                                    id="lot-arrow-${safeId}"
+                                    onclick="toggleTradingStockLots('${escapeHtml(s.ticker)}')">${lotLabel}</button>
                         </td>
                     </tr>
                 `;
@@ -3009,7 +3047,7 @@
 
             container.innerHTML = `
                 <div class="wb-table-wrap">
-                    <table class="wb-table">
+                    <table class="wb-table trading-portfolio-table">
                         <thead>
                             <tr>
                                 <th>股票代码 / 名称</th>
@@ -3039,6 +3077,7 @@
         }
         const badge = document.getElementById('trading-current-badge');
         if (badge) badge.textContent = normalizeTickerClient(stockCode);
+        syncTradingSelectedRow(stockCode);
 
         fetch(`/api/trading_records/${stockCode}`)
         .then(response => response.json())

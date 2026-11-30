@@ -405,5 +405,135 @@ class TradingPnlAndSettingsApiTest(unittest.TestCase):
                 self.assertGreaterEqual(resp['data'][0]['total_trades'], 1)
 
 
+@unittest.skipUnless(shutil.which('node'), '需要Node验证买卖台账布局与交互')
+class TradingLedgerLayoutTests(unittest.TestCase):
+    """验证主题滚动条样式与买卖台账窄左宽右排版、现价/盈亏换行及行点击联动。"""
+
+    @classmethod
+    def setUpClass(cls):
+        root = pathlib.Path(__file__).resolve().parents[1]
+        cls.html = (root / 'templates' / 'index.html').read_text(encoding='utf-8')
+        cls.css = (root / 'static' / 'css' / 'workbench.css').read_text(encoding='utf-8')
+
+    def test_theme_scrollbar_and_trading_css_rules(self):
+        self.assertIn('color-scheme: light;', self.css)
+        self.assertIn('color-scheme: dark;', self.css)
+        self.assertIn('::-webkit-scrollbar-thumb', self.css)
+        self.assertIn('scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);', self.css)
+        self.assertIn('.split-layout.trading-split', self.css)
+        self.assertIn('.trading-price-src', self.css)
+        self.assertIn('.trading-pnl-val', self.css)
+        self.assertIn('.trading-pnl-pct', self.css)
+        self.assertIn('<div class="split-layout trading-split">', self.html)
+
+    def test_trading_table_rendering_and_row_click_loads_left_records(self):
+        script_start = self.html.rindex('<script>') + len('<script>')
+        script_end = self.html.rindex('</script>')
+        script_body = self.html[script_start:script_end]
+        harness = """
+const vm = require('node:vm');
+const nodes = new Map();
+function el(id) {
+  if (!nodes.has(id)) {
+    nodes.set(id, {
+      id, innerHTML: '', textContent: '', value: '', style: {}, className: '',
+      dataset: {},
+      classList: { toggle: () => {}, add: () => {}, remove: () => {} },
+      appendChild: () => {}
+    });
+  }
+  return nodes.get(id);
+}
+const fetched = [];
+const context = {
+  document: {
+    documentElement: { getAttribute: () => 'dark', setAttribute: () => {} },
+    getElementById: el,
+    querySelectorAll: () => [],
+    addEventListener: () => {},
+    createElement: () => ({ className: '', innerHTML: '', style: {}, remove: () => {} })
+  },
+  window: {},
+  localStorage: { getItem: () => null, setItem: () => {} },
+  fetch: (url) => {
+    fetched.push(url);
+    if (url.startsWith('/api/trading_portfolio_summary')) {
+      return Promise.resolve({
+        json: () => Promise.resolve({
+          success: true,
+          portfolio: { total_pnl: 1200, total_return_pct: 12.5, realized_pnl: 200, unrealized_pnl: 1000, holding_market_value: 9200, holding_stock_count: 1, total_stock_count: 1 },
+          stocks: [{
+            ticker: '002913.SZ',
+            code6: '002913',
+            name: '奥士康',
+            holding_shares: 100,
+            avg_hold_cost: 62.53,
+            latest_price: 74.49,
+            price_source: '实时现价',
+            realized_pnl: 0,
+            unrealized_pnl: 1196,
+            total_pnl: 1196,
+            total_return_pct: 19.13,
+            lot_count: 2,
+            lots: [
+              { lot_no: 1, status: 'open', buy_date: '2026-11-10', buy_price: 62.0, sell_date: '持仓中', sell_price: 74.49, shares: 50, pnl: 624.5, return_pct: 20.15 },
+              { lot_no: 2, status: 'open', buy_date: '2026-11-12', buy_price: 63.06, sell_date: '持仓中', sell_price: 74.49, shares: 50, pnl: 571.5, return_pct: 18.13 }
+            ]
+          }]
+        })
+      });
+    }
+    if (url.startsWith('/api/trading_records/')) {
+      return Promise.resolve({
+        json: () => Promise.resolve({
+          success: true,
+          records: [{ date: '2026-11-10', type: 'buy', price: 62.0, shares: 50 }]
+        })
+      });
+    }
+    return Promise.resolve({ json: () => Promise.resolve({ success: true }) });
+  },
+  setTimeout: () => {},
+  console
+};
+vm.createContext(context);
+vm.runInContext(SOURCE, context);
+context.loadTradingPortfolioSummary();
+setImmediate(() => {
+  setImmediate(() => {
+    context.selectTradingStockRow('002913');
+    context.toggleTradingStockLots('002913.SZ');
+    setImmediate(() => {
+      setImmediate(() => {
+        console.log(JSON.stringify({
+          tableHtml: el('trading-portfolio-container').innerHTML,
+          inputCode: el('trading-stock-code').value,
+          badgeText: el('trading-current-badge').textContent,
+          lotDisplay: el('lot-expand-002913_SZ').style.display,
+          fetched
+        }));
+      });
+    });
+  });
+});
+""".replace('SOURCE', json.dumps(script_body))
+        res = subprocess.run([shutil.which('node'), '-e', harness], capture_output=True, text=True, timeout=10)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        out = json.loads(res.stdout)
+        html = out['tableHtml']
+        self.assertIn('trading-portfolio-table', html)
+        self.assertIn('trading-stock-cell', html)
+        self.assertIn('<span class="trading-price-src">实时现价</span>', html)
+        self.assertIn('<span class="trading-pnl-val">+¥1,196.00</span>', html)
+        self.assertIn('<span class="trading-pnl-pct">+19.13%</span>', html)
+        self.assertIn('2 手明细</button>', html)
+        self.assertNotIn('>流水<', html)
+        self.assertIn('onclick="selectTradingStockRow(this.dataset.code6)"', html)
+        self.assertEqual(out['inputCode'], '002913')
+        self.assertEqual(out['badgeText'], '002913.SZ')
+        self.assertEqual(out['lotDisplay'], 'table-row')
+        self.assertIn('/api/trading_records/002913', out['fetched'])
+
+
 if __name__ == '__main__':
     unittest.main()
