@@ -2,8 +2,8 @@ cask "floe" do
   arch arm: "arm64", intel: "x64"
 
   version "2.3.0"
-  sha256 arm:   "7167608f21def1416065fba9e074cfce3c6f38105e3e3e3264d19e31dcec2e62",
-         intel: "61ad513b0c72b48e13372900662b0843538f9b38157c7407aad16b854701816a"
+  sha256 arm:   "56296c370ebbbd730c7c86700bf8346b5b5a73a352c6f2ee74bc21baa2d51110",
+         intel: "4309dd5c911cb1b9a9b230f2f7ff9a7f1f64ac0ac41741a44249d0113cefed6a"
 
   url "https://github.com/Leo-luxy/Floe/releases/download/v#{version}/Floe-v#{version}-macos-#{arch}.dmg"
   name "Floe"
