@@ -35,10 +35,10 @@ def normalize_ticker(symbol: str) -> Tuple[str, str, str]:
 
 
 def _infer_exchange(code: str) -> str:
-    if code.startswith(("6", "9")):
-        return "SH"
     if code.startswith(("4", "8", "92")):
         return "BJ"
+    if code.startswith(("6", "9")):
+        return "SH"
     return "SZ"
 
 

@@ -1,6 +1,6 @@
 {
   "name": "@leo-luxy/floe",
-  "version": "2.2.2",
+  "version": "2.3.0",
   "description": "Floe — Cross-platform quantitative stock screener, trend backtester, and AI research workbench (macOS / Windows / Linux)",
   "keywords": [
     "quant",

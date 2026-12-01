@@ -584,6 +584,7 @@ def export_user_backup():
         ('user_settings.json', us.resolve_settings_file()),
         ('watchlist.py', app_paths.get_watchlist_file()),
         ('trading_records.py', app_paths.get_trading_records_file()),
+        ('stock_names.json', app_paths.get_stock_names_file()),
     ]
     included = []
     with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as zf:
@@ -649,6 +650,21 @@ def import_user_backup():
                 with open(tr_target, 'w', encoding='utf-8') as fh:
                     fh.write(tr_text)
                 restored.append('trading_records.py')
+
+            if 'stock_names.json' in names:
+                sn_data = json.loads(zf.read('stock_names.json').decode('utf-8'))
+                if not isinstance(sn_data, dict):
+                    raise ValueError('stock_names.json 格式无效')
+                cleaned_names = {}
+                for k, v in sn_data.items():
+                    if not isinstance(k, str) or not isinstance(v, str) or not k.strip() or not v.strip():
+                        raise ValueError('stock_names.json 包含无效键值')
+                    cleaned_names[k.strip().upper()] = v.strip()
+                sn_target = app_paths.get_stock_names_file()
+                os.makedirs(os.path.dirname(os.path.abspath(sn_target)), exist_ok=True)
+                with open(sn_target, 'w', encoding='utf-8') as fh:
+                    json.dump(cleaned_names, fh, ensure_ascii=False, indent=2)
+                restored.append('stock_names.json')
 
         if not restored:
             return jsonify({'success': False, 'message': '压缩包中未找到可恢复的配置文件'})

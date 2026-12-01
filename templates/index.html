@@ -275,9 +275,7 @@
                     <div class="wb-toolbar">
                         <form class="wb-toolbar-group m-0" onsubmit="event.preventDefault(); addToWatchlist();">
                             <input type="text" id="watchlist-stock-code" class="form-control form-control-sm code-font"
-                                   style="width: 145px;" placeholder="股票代码 如 300433">
-                            <input type="text" id="watchlist-stock-name" class="form-control form-control-sm"
-                                   style="width: 150px;" placeholder="名称（留空自动识别）">
+                                   style="width: 175px;" placeholder="股票代码 如 300433">
                             <button type="submit" class="btn-wb-primary" style="padding:5.5px 13px;font-size:12.5px;">+ 添加关注</button>
                         </form>
 
@@ -377,7 +375,7 @@
                             <button type="button" class="seg-btn" id="tab-bt-charts" onclick="switchBacktestTab('charts')">🖼️ 股票回测图表库</button>
                         </div>
                         <input type="text" id="bt-chart-filter" class="form-control form-control-sm"
-                               style="width:180px;display:none;" placeholder="筛选股票代码..." oninput="filterBacktestChartTiles()">
+                               style="width:180px;display:none;" placeholder="筛选代码或简称..." oninput="filterBacktestChartTiles()">
                     </div>
 
                     <!-- 子面板 1：监控报告 -->
@@ -607,9 +605,11 @@
                             <div class="d-flex gap-2">
                                 <input type="text" id="trading-stock-code" class="form-control form-control-sm code-font"
                                        placeholder="如 300433" value="603861"
+                                       oninput="onTradingCodeInput()"
                                        onkeydown="if(event.key==='Enter'){loadTradingRecords();}">
                                 <button class="btn-wb-secondary text-nowrap" onclick="loadTradingRecords()">查单股流水</button>
                             </div>
+                            <div class="small text-muted mt-1" id="trading-input-name-hint" style="min-height:18px;"></div>
                         </div>
 
                         <!-- 关注池快捷点选胶囊 -->
@@ -646,12 +646,18 @@
                         </form>
 
                         <hr style="border-color:var(--border-color);">
-                        <div class="d-flex justify-content-between align-items-center mb-2">
-                            <span class="small fw-bold">📋 单股原始流水 <span class="stock-code-pill ms-1" id="trading-current-badge">--</span></span>
-                            <button class="btn-wb-ghost" onclick="jumpFromTradingToAi()">🧠 持仓决策</button>
+                        <div class="trading-records-header">
+                            <div class="trading-records-header-top">
+                                <span class="small fw-bold">📋 单股原始流水</span>
+                                <button class="btn-wb-ghost" onclick="jumpFromTradingToAi()">🧠 持仓决策</button>
+                            </div>
+                            <div class="trading-records-target">
+                                <span class="stock-code-pill" id="trading-current-badge">--</span>
+                                <span class="small fw-semibold text-muted" id="trading-current-name"></span>
+                            </div>
                         </div>
                         <div class="small text-muted mb-2" id="trading-summary-line">输入代码查看原始录入记录</div>
-                        <div id="records-container" style="max-height:260px;overflow-y:auto;"></div>
+                        <div id="records-container" class="trading-records-box"></div>
                     </div>
 
                     <!-- 右栏：分股历史收益总表（支持展开查看每一手交易收益） -->
@@ -1214,6 +1220,7 @@
 <script>
     // ==================== 全局工作台状态与通用工具 ====================
     let wbWatchlistMap = new Map();       // normalizedCode -> stockName
+    let wbStockNameMap = new Map();       // normalizedCode -> stockName (永久名称表缓存)
     let wbMonitorSignalMap = new Map();   // normalizedCode -> {status, price, profit, detail, name}
     let wbBacktestSummaryMap = new Map(); // normalizedCode -> summary row
     let wbBacktestChartMap = new Map();   // normalizedCode -> chart_path
@@ -1328,11 +1335,61 @@
         if (/^\d{6}\.(SH|SZ|BJ)$/.test(raw)) return raw;
         const d = raw.replace(/\D/g, '');
         if (d.length === 6) {
-            if (d.startsWith('60') || d.startsWith('68')) return d + '.SH';
+            if (d.startsWith('4') || d.startsWith('8') || d.startsWith('92')) return d + '.BJ';
+            if (d.startsWith('60') || d.startsWith('68') || d.startsWith('90')) return d + '.SH';
             if (d.startsWith('00') || d.startsWith('30')) return d + '.SZ';
-            if (d.startsWith('4') || d.startsWith('8') || d.startsWith('9')) return d + '.BJ';
         }
         return raw;
+    }
+
+    function isRealStockName(name, ticker = '') {
+        const clean = String(name || '').trim();
+        if (!clean) return false;
+        const upper = clean.toUpperCase();
+        if (upper === '-' || upper === '--' || upper === 'N/A' || upper === 'NONE' || upper === 'NULL') return false;
+        if (/^\d{6}(\.(SH|SZ|BJ))?$/.test(upper) || /^(SH|SZ|BJ)\d{6}$/.test(upper)) return false;
+        if (ticker) {
+            const rawT = String(ticker).trim().toUpperCase();
+            const normT = normalizeTickerClient(rawT);
+            if (upper === rawT || (normT && upper === normT)) return false;
+        }
+        return true;
+    }
+
+    function rememberStockName(ticker, name) {
+        const norm = normalizeTickerClient(ticker);
+        if (!/^\d{6}\.(SH|SZ|BJ)$/.test(norm)) return;
+        if (isRealStockName(name, norm)) {
+            wbStockNameMap.set(norm, String(name).trim());
+        }
+    }
+
+    function resolveDisplayStockName(ticker, ...candidates) {
+        const norm = normalizeTickerClient(ticker);
+        for (const cand of candidates) {
+            if (isRealStockName(cand, norm)) {
+                return String(cand).trim();
+            }
+        }
+        const fromWatch = wbWatchlistMap.get(norm);
+        if (isRealStockName(fromWatch, norm)) return String(fromWatch).trim();
+        const fromStore = wbStockNameMap.get(norm);
+        if (isRealStockName(fromStore, norm)) return String(fromStore).trim();
+        const fromMonitor = wbMonitorSignalMap.get(norm)?.name;
+        if (isRealStockName(fromMonitor, norm)) return String(fromMonitor).trim();
+        return '';
+    }
+
+    function loadStockNamesCache() {
+        return fetch('/api/stock_names', { cache: 'no-store' })
+            .then(r => r.json())
+            .then(data => {
+                if (data && data.success && data.data && typeof data.data === 'object' && !Array.isArray(data.data)) {
+                    Object.entries(data.data).forEach(([k, v]) => rememberStockName(k, v));
+                }
+                return data;
+            })
+            .catch(() => null);
     }
 
     function showToast(message, type = 'info') {
@@ -2866,12 +2923,67 @@
         });
     }
 
+    let wbTradingCodeDebounceTimer = null;
+
+    function updateTradingSelectedName(codeOrTicker, knownName = '') {
+        const norm = normalizeTickerClient(codeOrTicker);
+        if (isRealStockName(knownName, norm)) {
+            rememberStockName(norm, knownName);
+        }
+        const resolved = resolveDisplayStockName(norm, knownName);
+        const nameEl = document.getElementById('trading-current-name');
+        if (nameEl) {
+            nameEl.textContent = resolved || '';
+        }
+        const hintEl = document.getElementById('trading-input-name-hint');
+        if (hintEl) {
+            if (resolved && /^\d{6}\.(SH|SZ|BJ)$/.test(norm)) {
+                hintEl.textContent = `当前标的：${norm} · ${resolved}`;
+            } else if (/^\d{6}\.(SH|SZ|BJ)$/.test(norm)) {
+                hintEl.textContent = `当前标的：${norm}`;
+            } else {
+                hintEl.textContent = '';
+            }
+        }
+    }
+
+    function onTradingCodeInput() {
+        const input = document.getElementById('trading-stock-code');
+        const val = (input ? input.value : '').trim();
+        if (wbTradingCodeDebounceTimer) {
+            clearTimeout(wbTradingCodeDebounceTimer);
+            wbTradingCodeDebounceTimer = null;
+        }
+        if (!/^\d{6}$/.test(val)) {
+            const hintEl = document.getElementById('trading-input-name-hint');
+            if (hintEl) hintEl.textContent = '';
+            return;
+        }
+        const norm = normalizeTickerClient(val);
+        updateTradingSelectedName(norm);
+        if (resolveDisplayStockName(norm)) return;
+        wbTradingCodeDebounceTimer = setTimeout(() => {
+            fetch('/api/stock_name/' + encodeURIComponent(val), { cache: 'no-store' })
+                .then(r => r.json())
+                .then(data => {
+                    const cur = (document.getElementById('trading-stock-code')?.value || '').trim();
+                    if (cur !== val) return;
+                    if (data && data.success && isRealStockName(data.name, data.stock_code || norm)) {
+                        rememberStockName(data.stock_code || norm, data.name);
+                        updateTradingSelectedName(data.stock_code || norm, data.name);
+                    }
+                })
+                .catch(() => {});
+        }, 250);
+    }
+
     function selectTradingStockRow(code6) {
         const cleanCode = String(code6 || '').trim();
         if (!cleanCode) return;
         const input = document.getElementById('trading-stock-code');
         if (input) input.value = cleanCode;
         syncTradingSelectedRow(cleanCode);
+        updateTradingSelectedName(cleanCode);
         loadTradingRecords();
     }
 
@@ -2974,6 +3086,11 @@
                 const tp = Number(s.total_pnl) || 0;
                 const tr = Number(s.total_return_pct) || 0;
                 const isSelected = currentCode6 && currentCode6 === s.code6;
+                rememberStockName(s.ticker, s.name);
+                const stockDisplayName = resolveDisplayStockName(s.ticker, s.name);
+                if (isSelected && stockDisplayName) {
+                    updateTradingSelectedName(s.ticker, stockDisplayName);
+                }
 
                 tbodyHtml += `
                     <tr class="trading-stock-row ${isSelected ? 'is-selected' : ''}"
@@ -2982,7 +3099,7 @@
                         <td>
                             <div class="trading-stock-cell">
                                 <span class="stock-code-pill">${escapeHtml(s.ticker)}</span>
-                                <span class="fw-semibold">${escapeHtml(s.name || '')}</span>
+                                <span class="fw-semibold">${escapeHtml(stockDisplayName)}</span>
                             </div>
                         </td>
                         <td style="white-space:nowrap;">${holdBadge}</td>
@@ -3075,14 +3192,21 @@
             showToast('请输入 6 位数字股票代码', 'error');
             return;
         }
+        const normTicker = normalizeTickerClient(stockCode);
         const badge = document.getElementById('trading-current-badge');
-        if (badge) badge.textContent = normalizeTickerClient(stockCode);
+        if (badge) badge.textContent = normTicker;
         syncTradingSelectedRow(stockCode);
+        updateTradingSelectedName(normTicker);
 
         fetch(`/api/trading_records/${stockCode}`)
         .then(response => response.json())
         .then(data => {
             if (data.success) {
+                const resolvedCode = data.stock_code || normTicker;
+                if (isRealStockName(data.stock_name, resolvedCode)) {
+                    rememberStockName(resolvedCode, data.stock_name);
+                }
+                updateTradingSelectedName(resolvedCode, data.stock_name || '');
                 const records = data.records || [];
                 let netShares = 0;
                 records.forEach(r => { netShares += (r.type === 'buy' ? 1 : -1) * (Number(r.shares) || 0); });
@@ -3095,24 +3219,29 @@
                     let rowsHtml = records.map((record, idx) => {
                         const isBuy = record.type === 'buy';
                         const badgeCls = isBuy ? 'sig-entry' : 'sig-watch';
+                        const priceVal = Number(record.price) || 0;
+                        const sharesVal = Number(record.shares) || 0;
+                        const amtStr = (priceVal * sharesVal).toLocaleString('zh-CN', {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                        });
                         return `
-                            <tr>
-                                <td class="code-font small">${escapeHtml(record.date)}</td>
-                                <td><span class="sig-badge ${badgeCls}" style="font-size:11px;padding:1px 6px;">${isBuy ? '买入' : '卖出'}</span></td>
-                                <td class="code-font small">${Number(record.price).toFixed(3)}</td>
-                                <td class="code-font small">${escapeHtml(record.shares)}</td>
-                                <td><button type="button" class="btn-wb-danger-ghost" style="padding:1px 6px;font-size:11px;" onclick="deleteSingleTradingRecord('${escapeHtml(stockCode)}', ${idx})">删除</button></td>
-                            </tr>
+                            <div class="trading-record-item">
+                                <div class="trading-record-top">
+                                    <div class="trading-record-top-left">
+                                        <span class="sig-badge ${badgeCls}" style="font-size:11px;padding:1px 6px;">${isBuy ? '买入' : '卖出'}</span>
+                                        <span class="code-font trading-record-date">${escapeHtml(record.date)}</span>
+                                    </div>
+                                    <button type="button" class="btn-wb-danger-ghost" style="padding:1px 6px;font-size:11px;" onclick="deleteSingleTradingRecord('${escapeHtml(stockCode)}', ${idx})">删除</button>
+                                </div>
+                                <div class="trading-record-meta">
+                                    <span class="code-font fw-semibold">${priceVal.toFixed(3)} × ${escapeHtml(sharesVal)} 股</span>
+                                    <span class="code-font text-muted trading-record-amt">¥${amtStr}</span>
+                                </div>
+                            </div>
                         `;
                     }).join('');
-                    document.getElementById('records-container').innerHTML = `
-                        <div class="wb-table-wrap">
-                            <table class="wb-table">
-                                <thead><tr><th>日期</th><th>方向</th><th>价格</th><th>股数</th><th>操作</th></tr></thead>
-                                <tbody>${rowsHtml}</tbody>
-                            </table>
-                        </div>
-                    `;
+                    document.getElementById('records-container').innerHTML = `<div class="trading-record-list">${rowsHtml}</div>`;
                 }
             } else {
                 document.getElementById('records-container').innerHTML = `<div class="alert alert-danger py-2">${escapeHtml(data.message)}</div>`;
@@ -3171,6 +3300,10 @@
         .then(response => response.json())
         .then(data => {
             if (data.success) {
+                if (data.stock_code && isRealStockName(data.stock_name, data.stock_code)) {
+                    rememberStockName(data.stock_code, data.stock_name);
+                    updateTradingSelectedName(data.stock_code, data.stock_name);
+                }
                 showToast('交易记录已保存，收益已更新', 'success');
                 document.getElementById('trade-date').value = todayStr();
                 document.getElementById('trade-price').value = '';
@@ -3741,8 +3874,12 @@
             const cols = line.split('|').map(s => s.trim());
             if (cols.length < 8) return;
             const ticker = cols[1];
-            if (!/^\d{6}\.(SH|SZ)$/.test(ticker)) return;
-            const companyName = cols[2] || '';
+            if (!/^\d{6}\.(SH|SZ|BJ)$/.test(ticker)) return;
+            const rawName = cols[2] || '';
+            if (isRealStockName(rawName, ticker)) {
+                rememberStockName(ticker, rawName);
+            }
+            const companyName = resolveDisplayStockName(ticker, rawName);
             const status = cols[3] || '';
             if (status === '观望') {
                 wbMonitorSignalMap.set(ticker, {
@@ -3786,8 +3923,13 @@
             const tds = tr.querySelectorAll('td');
             if (tds.length < 3) return;
             const rawTicker = tds[0].textContent.trim();
-            if (/^\d{6}\.(SH|SZ)$/.test(rawTicker)) {
+            if (/^\d{6}\.(SH|SZ|BJ)$/.test(rawTicker)) {
                 tds[0].innerHTML = `<span class="stock-code-pill stock-code-link" onclick="openChartOrAnalyze('${rawTicker}')" title="点击查看 ${rawTicker} 回测图表">${rawTicker} 📈</span>`;
+                const curName = tds[1].textContent.trim();
+                const resolvedName = resolveDisplayStockName(rawTicker, curName);
+                if (resolvedName && !isRealStockName(curName, rawTicker)) {
+                    tds[1].textContent = resolvedName;
+                }
             }
             const statusTxt = tds[2].textContent.trim();
             if (statusTxt === '可入场') tds[2].innerHTML = '<span class="sig-badge sig-entry">可入场</span>';
@@ -3830,7 +3972,8 @@
                     if (row.ticker) wbBacktestSummaryMap.set(row.ticker, row);
                 });
                 let rowsHtml = data.data.map(r => {
-                    const name = r.company_name || wbWatchlistMap.get(r.ticker) || '-';
+                    rememberStockName(r.ticker, r.company_name);
+                    const name = resolveDisplayStockName(r.ticker, r.company_name) || '-';
                     const entryPriceStr = (r.first_entry_price !== null && r.first_entry_price !== undefined)
                         ? Number(r.first_entry_price).toFixed(2) : '-';
 
@@ -3917,7 +4060,8 @@
                 } else {
                     stocksHtml = '<div class="chart-grid">';
                     wbChartOrderedList.forEach(stock => {
-                        const name = wbWatchlistMap.get(stock.ticker) || wbMonitorSignalMap.get(stock.ticker)?.name || '';
+                        rememberStockName(stock.ticker, stock.name);
+                        const name = resolveDisplayStockName(stock.ticker, stock.name);
                         const sig = wbMonitorSignalMap.get(stock.ticker)?.status || '';
                         const sigHtml = sig === '可入场' ? '<span class="sig-badge sig-entry">可入场</span>'
                             : (sig === '持有' ? '<span class="sig-badge sig-hold">持有</span>'
@@ -3970,8 +4114,10 @@
         };
         image.src = imgUrl;
 
-        const name = wbWatchlistMap.get(ticker) || wbMonitorSignalMap.get(ticker)?.name || '';
-        document.getElementById('chartModalLabel').textContent = `${ticker} ${name} · 回测信号图 (${lastBacktestMode.toUpperCase()})`;
+        const matchedItem = wbChartOrderedList.find(s => s.chart_path === chartPath || s.ticker === ticker);
+        const name = resolveDisplayStockName(ticker, matchedItem?.name);
+        const titlePrefix = name ? `${ticker} ${name}` : ticker;
+        document.getElementById('chartModalLabel').textContent = `${titlePrefix} · 回测信号图 (${lastBacktestMode.toUpperCase()})`;
         const hint = document.getElementById('chartModalIndexHint');
         if (hint) {
             hint.textContent = wbCurrentChartIdx >= 0 ? `(${wbCurrentChartIdx + 1} / ${wbChartOrderedList.length})` : '';
@@ -4729,7 +4875,10 @@
             .then(data => {
                 if (data.success && Array.isArray(data.data)) {
                     wbWatchlistMap.clear();
-                    data.data.forEach(item => wbWatchlistMap.set(item[0], item[1] || ''));
+                    data.data.forEach(item => {
+                        wbWatchlistMap.set(item[0], item[1] || '');
+                        rememberStockName(item[0], item[1]);
+                    });
                     syncWatchlistCounts();
                 }
                 return data;
@@ -4813,7 +4962,7 @@
         let rowsHtml = filtered.map(([code, name]) => {
             const sigInfo = wbMonitorSignalMap.get(code);
             const hasChart = wbBacktestChartMap.has(code);
-            const displayName = name || sigInfo?.name || '';
+            const displayName = resolveDisplayStockName(code, name, sigInfo?.name);
 
             let sigBadge = '<span class="text-muted small">⏳ 待回测</span>';
             if (sigInfo?.status === '可入场') sigBadge = '<span class="sig-badge sig-entry">🔴 可入场</span>';
@@ -4834,8 +4983,6 @@
                     <td><span class="stock-code-pill">${escapeHtml(code)}</span></td>
                     <td>
                         <span class="fw-semibold">${escapeHtml(displayName || '-')}</span>
-                        <button class="btn-wb-danger-ghost ms-1" title="编辑或自动补全股票简称"
-                                onclick="promptEditWatchlistName('${escapeHtml(code)}', '${escapeHtml(displayName)}')">✎</button>
                     </td>
                     <td>${sigBadge}</td>
                     <td>${detailStr}</td>
@@ -4928,7 +5075,6 @@
 
     function addToWatchlist() {
         const stockCode = document.getElementById('watchlist-stock-code').value.trim();
-        const stockName = document.getElementById('watchlist-stock-name').value.trim();
         if (!stockCode) {
             showToast('请输入股票代码', 'error');
             return;
@@ -4936,15 +5082,17 @@
         fetch('/api/watchlist/add', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ stock_code: stockCode, stock_name: stockName })
+            body: JSON.stringify({ stock_code: stockCode, stock_name: '' })
         })
         .then(response => response.json())
         .then(data => {
             if (data.success) {
                 document.getElementById('watchlist-stock-code').value = '';
-                document.getElementById('watchlist-stock-name').value = '';
                 wbWatchlistMap.clear();
-                (data.data || []).forEach(item => wbWatchlistMap.set(item[0], item[1] || ''));
+                (data.data || []).forEach(item => {
+                    wbWatchlistMap.set(item[0], item[1] || '');
+                    rememberStockName(item[0], item[1]);
+                });
                 syncWatchlistCounts();
                 renderWatchlistTable();
                 const addedName = data.added?.name ? ` (${data.added.name})` : '';
@@ -4954,28 +5102,6 @@
             }
         })
         .catch(error => showToast('添加失败：' + error.message, 'error'));
-    }
-
-    function promptEditWatchlistName(code, currentName) {
-        const next = window.prompt(`修改 ${code} 的股票简称（留空则自动尝试重新识别）：`, currentName || '');
-        if (next === null) return;
-        fetch('/api/watchlist/update_name', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ stock_code: code, stock_name: next.trim() })
-        })
-        .then(r => r.json())
-        .then(data => {
-            if (data.success) {
-                wbWatchlistMap.clear();
-                (data.data || []).forEach(item => wbWatchlistMap.set(item[0], item[1] || ''));
-                renderWatchlistTable();
-                showToast('名称已更新', 'success');
-            } else {
-                showToast(data.message || '更新失败', 'error');
-            }
-        })
-        .catch(err => showToast('更新失败：' + err.message, 'error'));
     }
 
     function removeFromWatchlist(stockCode) {
@@ -5021,8 +5147,8 @@
         refreshSettingsStatus(true);
         if (typeof wbSyncActiveTaskFromServer === 'function') wbSyncActiveTaskFromServer();
 
-        // 先静默拉取关注池计数，再默认打开 01 市场选股首屏
-        refreshWatchlistSilent().finally(() => {
+        // 先静默拉取关注池计数与永久名称映射缓存，再默认打开 01 市场选股首屏
+        Promise.all([refreshWatchlistSilent(), loadStockNamesCache()]).finally(() => {
             showStockSelection();
         });
     });

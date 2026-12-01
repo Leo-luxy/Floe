@@ -25,58 +25,23 @@ def normalize_stock_code(stock_code):
         return stock_code
     digits = re.sub(r'\D', '', stock_code)
     if len(digits) == 6:
-        if digits.startswith(('60', '68')):
+        if digits.startswith(('4', '8', '92')):
+            return digits + '.BJ'
+        if digits.startswith(('60', '68', '90')):
             return digits + '.SH'
         if digits.startswith(('00', '30')):
             return digits + '.SZ'
-        if digits.startswith(('4', '8', '9')):
-            return digits + '.BJ'
     return stock_code
 
 
 def resolve_stock_name(normalized_code, allow_remote=True):
-    """尝试从本地已采集元数据补全股票简称，缺失时可选做轻量行情简称查询。"""
-    # 1. 本地 company_basic.json
-    company_file = os.path.join(DATA_DIR, normalized_code, f'{normalized_code}_company_basic.json')
-    if os.path.isfile(company_file):
-        try:
-            with open(company_file, 'r', encoding='utf-8') as f:
-                info = json.load(f).get('basic_info', {})
-                name = (info.get('公司简称') or info.get('股票简称') or '').strip()
-                if name and name != normalized_code:
-                    return name
-        except Exception:
-            pass
-
-    # 2. 本地回测汇总 CSV 中已有的简称
-    try:
-        for csv_path in sorted(glob.glob(os.path.join(DATA_DIR, 'backtest_results_*.csv')), reverse=True)[:4]:
-            with open(csv_path, 'r', encoding='utf-8-sig') as f:
-                for line in f:
-                    if line.startswith(normalized_code + ','):
-                        parts = line.strip().split(',')
-                        if len(parts) >= 2 and parts[1] and parts[1] != normalized_code:
-                            return parts[1].strip()
-    except Exception:
-        pass
-
-    # 3. 轻量在线行情简称查询（统一经由 data_hub 东财 -> 腾讯 -> 新浪多源自动切换）
-    if allow_remote and re.fullmatch(r'\d{6}\.(SH|SZ)', normalized_code):
-        try:
-            import app_paths as _ap_ssl
-            _ap_ssl.ensure_ssl_certificates()
-        except Exception:
-            pass
-        try:
-            import data_hub
-            quote = data_hub.fetch("stock_realtime_quote", ticker=normalized_code)
-            q_name = str((quote or {}).get("name") or "").strip()
-            if q_name and q_name != '-':
-                return q_name
-        except Exception:
-            pass
-
-    return ''
+    """委托永久名称表解析股票简称，缺失时自动回退本地元数据与多源行情并持久化。"""
+    import stock_name_store
+    return stock_name_store.get_stock_name(
+        normalized_code,
+        allow_remote=allow_remote,
+        data_dir=DATA_DIR,
+    )
 
 
 def load_watchlist():
@@ -120,8 +85,35 @@ def save_watchlist(watchlist_items):
 
 @watchlist_bp.route('/watchlist/get', methods=['GET'])
 def get_watchlist():
-    """获取关注列表"""
+    """获取关注列表；按需补全缺失简称并定期复核更名/ST 状态。"""
     watchlist = load_watchlist()
+    allow_remote = request.args.get('offline') != '1'
+    if watchlist:
+        try:
+            import stock_name_store
+            codes = [item[0] for item in watchlist if item and item[0]]
+            resolved = stock_name_store.resolve_stock_names(
+                codes,
+                allow_remote=allow_remote,
+                data_dir=DATA_DIR,
+                refresh_stale=allow_remote,
+            )
+            changed = False
+            refreshed = []
+            for item in watchlist:
+                code = item[0]
+                old_name = item[1] if len(item) > 1 and item[1] else ''
+                new_name = resolved.get(code, '')
+                if new_name and new_name != old_name:
+                    refreshed.append((code, new_name))
+                    changed = True
+                else:
+                    refreshed.append((code, old_name))
+            if changed:
+                watchlist = refreshed
+                save_watchlist(watchlist)
+        except Exception:
+            pass
     return jsonify({'success': True, 'data': watchlist})
 
 
@@ -144,6 +136,14 @@ def add_to_watchlist():
 
     if not stock_name:
         stock_name = resolve_stock_name(normalized_code)
+    else:
+        try:
+            import stock_name_store
+            stock_name_store.mark_stock_name_verified(
+                normalized_code, stock_name, data_dir=DATA_DIR
+            )
+        except Exception:
+            pass
 
     watchlist.append((normalized_code, stock_name))
     save_watchlist(watchlist)
@@ -181,6 +181,16 @@ def update_watchlist_name():
         return jsonify({'success': False, 'message': '该股票不在关注列表中'})
 
     save_watchlist(new_watchlist)
+    for item in new_watchlist:
+        if item[0] == normalized_code and item[1]:
+            try:
+                import stock_name_store
+                stock_name_store.mark_stock_name_verified(
+                    normalized_code, item[1], data_dir=DATA_DIR
+                )
+            except Exception:
+                pass
+            break
     return jsonify({'success': True, 'message': '名称已更新', 'data': new_watchlist})
 
 
@@ -202,3 +212,33 @@ def remove_from_watchlist():
 
     save_watchlist(new_watchlist)
     return jsonify({'success': True, 'message': '删除成功', 'data': new_watchlist})
+
+
+@watchlist_bp.route('/stock_names', methods=['GET'])
+def get_stock_names_map():
+    """获取永久股票简称映射表；首次为空时自动从本地自选与公司资料预热。"""
+    try:
+        import stock_name_store
+        names = stock_name_store.load_stock_names(data_dir=DATA_DIR)
+        if not names:
+            names = stock_name_store.seed_from_local_sources(data_dir=DATA_DIR)
+        return jsonify({'success': True, 'data': names})
+    except Exception as exc:
+        return jsonify({'success': False, 'data': {}, 'message': f'读取股票名称表失败：{exc}'})
+
+
+@watchlist_bp.route('/stock_name/<stock_code>', methods=['GET'])
+def lookup_single_stock_name(stock_code):
+    """按股票代码解析简称并自动沉淀入永久名称表。"""
+    import stock_name_store
+    norm_code = stock_name_store.normalize_code(stock_code)
+    if not norm_code:
+        return jsonify({'success': False, 'stock_code': '', 'name': '', 'message': '股票代码格式无效'})
+    allow_remote = request.args.get('offline') != '1'
+    try:
+        name = stock_name_store.get_stock_name(
+            norm_code, allow_remote=allow_remote, data_dir=DATA_DIR
+        )
+        return jsonify({'success': True, 'stock_code': norm_code, 'name': name})
+    except Exception as exc:
+        return jsonify({'success': False, 'stock_code': norm_code, 'name': '', 'message': str(exc)})

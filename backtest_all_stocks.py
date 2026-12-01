@@ -75,6 +75,13 @@ def get_all_stocks():
 
 def get_company_name(ticker):
     """获取股票的公司简称"""
+    try:
+        import stock_name_store
+        name = stock_name_store.get_stock_name(ticker, allow_remote=True, data_dir=DATA_DIR)
+        if name:
+            return name
+    except Exception:
+        pass
     company_file = os.path.join(DATA_DIR, ticker, f"{ticker}_company_basic.json")
     if os.path.exists(company_file):
         try:
@@ -164,6 +171,11 @@ class BatchResults(list):
 def run_batch_backtest(mode='full', asof=None):
     """批量回测所有股票，逐票落盘带策略/参数/行情截止日的产物。"""
     stocks = get_all_stocks()
+    try:
+        import stock_name_store
+        stock_name_store.resolve_stock_names(stocks, allow_remote=True, data_dir=DATA_DIR)
+    except Exception:
+        pass
     mode_label = '严格多头排列' if mode == 'full' else '宽松多头排列'
     params = get_params(mode)
     params_sha1 = backtest_artifacts.params_fingerprint(params)
@@ -560,6 +572,11 @@ def generate_monitor_report(stocks, mode='full', asof=None, write_file=True, fai
     取不到就明确报「数据过期/缺失」，绝不静默使用旧文件。
     """
     stocks = list(stocks)
+    try:
+        import stock_name_store
+        stock_name_store.resolve_stock_names(stocks, allow_remote=True, data_dir=DATA_DIR)
+    except Exception:
+        pass
     asof = asof or expected_trade_date(stocks)
     print("\n" + "="*80)
     print(f"📡 实时监控报告（策略 {mode}，期望行情截止 {asof}）")

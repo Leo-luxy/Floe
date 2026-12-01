@@ -132,7 +132,10 @@ class ReportAcceptance(unittest.TestCase):
 
     def test_chart_with_current_identity_is_listed_and_returned(self):
         path = self.make_chart()
-        self.assertEqual(self.chart_list()['stocks'], [dict(ticker=self.stocks[0], chart_path=path)])
+        listed = self.chart_list()['stocks']
+        self.assertEqual([(item['ticker'], item['chart_path']) for item in listed], [(self.stocks[0], path)])
+        self.assertIn('name', listed[0])
+        self.assertIsInstance(listed[0]['name'], str)
         response = self.chart(path)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.mimetype, 'image/png')

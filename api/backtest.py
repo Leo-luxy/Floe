@@ -119,8 +119,17 @@ def _report_warning(info):
             '；如需要当日结论请重跑回测。')
 
 
-def get_company_name(ticker):
-    """获取股票的公司简称"""
+def get_company_name(ticker, allow_remote=True):
+    """获取股票的公司简称（优先永久名称表/本地元数据，缺失时在线补全并落盘）。"""
+    try:
+        import stock_name_store
+        name = stock_name_store.get_stock_name(
+            ticker, allow_remote=allow_remote, data_dir=DATA_DIR
+        )
+        if name:
+            return name
+    except Exception:
+        pass
     company_file = os.path.join(DATA_DIR, ticker, f"{ticker}_company_basic.json")
     if os.path.exists(company_file):
         try:
@@ -523,6 +532,20 @@ def get_stock_list():
                     verified = False
             if picked:
                 stocks.append(dict(ticker=ticker, chart_path=picked))
+        name_map = {}
+        if stocks:
+            try:
+                import stock_name_store
+                name_map = stock_name_store.resolve_stock_names(
+                    [s['ticker'] for s in stocks],
+                    allow_remote=True,
+                    data_dir=DATA_DIR,
+                    refresh_stale=True,
+                )
+            except Exception:
+                name_map = {}
+        for item in stocks:
+            item['name'] = name_map.get(item['ticker'], '')
         return jsonify(success=True, stocks=sorted(stocks, key=lambda item: item['ticker']),
                        mode=mode, verified=verified,
                        warning='' if verified else '部分图表来自另一策略或未通过身份校验，仅供参考')
@@ -546,32 +569,78 @@ def get_report():
 
 
 def add_company_names_to_report(content):
-    """在监控报告表格中添加公司简称"""
+    """在监控报告表格中添加或补全缺失/占位的公司简称。"""
+    import stock_name_store
+
     lines = content.split('\n')
+
+    # 第一遍：收集需要解析或复核名称的股票代码
+    need_tickers = []
+    in_table = False
+    has_company_column = False
+    for line in lines:
+        if '| 股票代码 |' in line:
+            has_company_column = ('| 公司简称 |' in line)
+            in_table = True
+        elif in_table and line.startswith('| :---'):
+            continue
+        elif in_table and line.startswith('| ') and '|' in line:
+            parts = line.split('|')
+            if len(parts) >= 3:
+                ticker = parts[1].strip().upper()
+                if re.fullmatch(r'\d{6}\.(SH|SZ|BJ)', ticker):
+                    if not has_company_column:
+                        need_tickers.append(ticker)
+                    elif len(parts) >= 4:
+                        need_tickers.append(ticker)
+        elif in_table and not line.startswith('|'):
+            in_table = False
+
+    name_map = {}
+    if need_tickers:
+        try:
+            name_map = stock_name_store.resolve_stock_names(
+                need_tickers, allow_remote=True, data_dir=DATA_DIR, refresh_stale=True
+            )
+        except Exception:
+            name_map = {}
+
+    # 第二遍：写入或替换公司简称列
     new_lines = []
     in_table = False
     has_company_column = False
-
     for line in lines:
         if '| 股票代码 |' in line:
             if '| 公司简称 |' in line:
                 has_company_column = True
             else:
+                has_company_column = False
                 line = line.replace('| 股票代码 |', '| 股票代码 | 公司简称 |', 1)
             in_table = True
             new_lines.append(line)
         elif in_table and line.startswith('| :---') and not has_company_column:
             line = line.replace('| :--- |', '| :--- | :--- |', 1)
             new_lines.append(line)
-        elif in_table and line.startswith('| ') and '|' in line and not has_company_column:
+        elif in_table and line.startswith('| ') and '|' in line:
             parts = line.split('|')
-            if len(parts) >= 3:
-                ticker = parts[1].strip()
-                if re.match(r'^\d{6}\.[SHSZ]{2}$', ticker):
-                    company_name = get_company_name(ticker)
+            if not has_company_column and len(parts) >= 3:
+                ticker = parts[1].strip().upper()
+                if re.fullmatch(r'\d{6}\.(SH|SZ|BJ)', ticker):
+                    company_name = name_map.get(ticker) or get_company_name(ticker)
                     new_line = '|'.join([parts[0], parts[1], f' {company_name} '] + parts[2:])
                     new_lines.append(new_line)
                     continue
+            elif has_company_column and len(parts) >= 4:
+                ticker = parts[1].strip().upper()
+                if re.fullmatch(r'\d{6}\.(SH|SZ|BJ)', ticker):
+                    resolved = name_map.get(ticker)
+                    if resolved and (
+                        not stock_name_store.is_valid_stock_name(parts[2], ticker)
+                        or resolved != parts[2].strip()
+                    ):
+                        parts[2] = f' {resolved} '
+                        new_lines.append('|'.join(parts))
+                        continue
             new_lines.append(line)
         else:
             if in_table and not line.startswith('|'):
@@ -628,7 +697,26 @@ def get_backtest_results():
         path, _info = _current_report('backtest_results', '.csv', 'batch_summary',
                                       _requested_mode())
         df = pd.read_csv(path)
-        return jsonify(success=True, data=df.to_dict('records'))
+        records = df.to_dict('records')
+        try:
+            import stock_name_store
+            need_tickers = []
+            for rec in records:
+                t = stock_name_store.normalize_code(rec.get('ticker'))
+                if t and not stock_name_store.is_valid_stock_name(rec.get('company_name'), t):
+                    need_tickers.append(t)
+            if need_tickers:
+                name_map = stock_name_store.resolve_stock_names(
+                    need_tickers, allow_remote=True, data_dir=DATA_DIR
+                )
+                for rec in records:
+                    t = stock_name_store.normalize_code(rec.get('ticker'))
+                    if t and not stock_name_store.is_valid_stock_name(rec.get('company_name'), t):
+                        if name_map.get(t):
+                            rec['company_name'] = name_map[t]
+        except Exception:
+            pass
+        return jsonify(success=True, data=records)
     except Exception as exc:
         return jsonify(success=False, message=str(exc))
 
@@ -684,14 +772,14 @@ def _collect_local_selected_entries(selection_dir=None):
     return first_seen
 
 
-def _simulate_from_first_selected(ticker, first_date8, mode, first_entry_price=0.0):
+def _simulate_from_first_selected(ticker, first_date8, mode, first_entry_price=0.0, preloaded_name=''):
     """从本设备首次入选「可入场」当天起计算该股在指定策略下的累计回测绩效。"""
     import contextlib
     import io as _io
     import numpy as np
     import trend_following_backtest as tfb
 
-    company_name = get_company_name(ticker)
+    company_name = str(preloaded_name or '').strip() or get_company_name(ticker)
     if company_name == ticker:
         try:
             from api.watchlist import load_watchlist
@@ -807,6 +895,17 @@ def get_selected_performance():
                 data=[],
                 empty_message='本设备历次选股记录中尚无「当日可入场」标的；待选股筛选出当日新入场股票后，将自动从首次入选日起统计其累计回测表现。'
             )
+        name_map = {}
+        try:
+            import stock_name_store
+            name_map = stock_name_store.resolve_stock_names(
+                list(selected_map.keys()),
+                allow_remote=True,
+                data_dir=DATA_DIR,
+                refresh_stale=True,
+            )
+        except Exception:
+            name_map = {}
         rows = []
         for ticker, meta in selected_map.items():
             rows.append(_simulate_from_first_selected(
@@ -814,6 +913,7 @@ def get_selected_performance():
                 first_date8=meta['first_date'],
                 mode=mode,
                 first_entry_price=meta.get('entry_price', 0.0),
+                preloaded_name=name_map.get(ticker, ''),
             ))
         rows.sort(key=lambda r: (0 if r['has_data'] else 1, -(r['total_return'] if r['total_return'] is not None else -9999)))
         return jsonify(success=True, mode=mode, data=rows)

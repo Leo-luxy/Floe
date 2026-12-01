@@ -26,6 +26,8 @@ log/
 # Sensitive (trading records and local UI credentials)
 trading_records.py
 user_settings.json
+stock_names.json
+.stock_names_meta.json
 CLAUDE.md
 
 # 敏感配置：含真实股票池与持仓日期，绝不能入库

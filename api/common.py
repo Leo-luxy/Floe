@@ -46,12 +46,17 @@ def _save_task_status():
 # ============================================================
 # 股票代码 → 交易所后缀
 # ============================================================
-SSE_PREFIXES = ['600', '601', '603', '605', '688']  # 上海证券交易所（含 605 主板）
-SZSE_PREFIXES = ['000', '001', '002', '300']  # 深圳证券交易所
+SSE_PREFIXES = ['600', '601', '603', '605', '688', '689']  # 上海证券交易所（含 605 主板、689 科创板CDR）
+SZSE_PREFIXES = ['000', '001', '002', '003', '300', '301', '302']  # 深圳证券交易所
 
 def get_exchange_suffix(stock_code: str) -> str:
     """根据6位数字股票代码返回交易所后缀"""
-    prefix = stock_code[:3]
+    code = str(stock_code or '').strip()
+    if code.startswith(('4', '8', '92')):
+        return '.BJ'
+    if code.startswith(('60', '68', '90')):
+        return '.SH'
+    prefix = code[:3]
     if prefix in SSE_PREFIXES:
         return '.SH'
     elif prefix in SZSE_PREFIXES:

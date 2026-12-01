@@ -94,6 +94,7 @@ hiddenimports = [
     'openpyxl',
     'PIL',
     'py_mini_racer',
+    'stock_name_store',
 ]
 
 try:

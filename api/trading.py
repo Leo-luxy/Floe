@@ -65,28 +65,15 @@ def _resolve_latest_quote(ticker, allow_remote=True):
     price = None
     source = ''
 
-    # 1. 本地简称（watchlist / company_basic）
+    # 1. 本地简称（永久名称表 / watchlist / company_basic / backtest CSV）
     try:
-        from api.watchlist import load_watchlist
-        for item in load_watchlist():
-            if item[0] == ticker and len(item) > 1 and item[1]:
-                name = str(item[1]).strip()
-                break
+        import stock_name_store
+        name = stock_name_store.get_stock_name(ticker, allow_remote=False, data_dir=DATA_DIR)
     except Exception:
-        pass
-
-    if not name:
-        basic_file = os.path.join(DATA_DIR, ticker, f'{ticker}_company_basic.json')
-        if os.path.isfile(basic_file):
-            try:
-                with open(basic_file, 'r', encoding='utf-8') as fh:
-                    info = json.load(fh).get('basic_info', {})
-                    name = str(info.get('公司简称') or info.get('股票简称') or '').strip()
-            except Exception:
-                pass
+        name = ''
 
     # 2. 尝试轻量实时行情（统一经由 data_hub 东财 -> 腾讯 -> 新浪多源自动切换）
-    if allow_remote and re.fullmatch(r'\d{6}\.(SH|SZ)', ticker):
+    if allow_remote and re.fullmatch(r'\d{6}\.(SH|SZ|BJ)', ticker):
         try:
             import app_paths as _ap_ssl
             _ap_ssl.ensure_ssl_certificates()
@@ -97,8 +84,16 @@ def _resolve_latest_quote(ticker, allow_remote=True):
             quote = data_hub.fetch("stock_realtime_quote", ticker=ticker, require_price=True)
             if isinstance(quote, dict):
                 q_name = str(quote.get("name") or "").strip()
-                if not name and q_name and q_name != '-':
-                    name = q_name
+                if q_name and q_name != '-':
+                    try:
+                        import stock_name_store
+                        if stock_name_store.mark_stock_name_verified(
+                            ticker, q_name, data_dir=DATA_DIR
+                        ):
+                            name = q_name
+                    except Exception:
+                        if not name:
+                            name = q_name
                 q_price = quote.get("price")
                 if q_price is not None and float(q_price) > 0:
                     price = float(q_price)
@@ -264,13 +259,23 @@ def get_trading_records(stock_code):
     """获取单只股票的交易记录"""
     clean = str(stock_code or '').strip().upper()
     full_stock_code = clean if re.fullmatch(r'\d{6}\.(SH|SZ|BJ)', clean) else clean + get_exchange_suffix(clean)
+    allow_remote = request.args.get('offline') != '1'
     try:
         records_dict = _load_records_dict()
         records = records_dict.get(full_stock_code, [])
+        stock_name = ''
+        try:
+            import stock_name_store
+            stock_name = stock_name_store.get_stock_name(
+                full_stock_code, allow_remote=allow_remote, data_dir=DATA_DIR
+            )
+        except Exception:
+            pass
         return jsonify({
             'success': True,
             'records': records,
             'stock_code': full_stock_code,
+            'stock_name': stock_name,
         })
     except Exception as e:
         return jsonify({
@@ -285,6 +290,16 @@ def get_trading_portfolio_summary():
     allow_remote = request.args.get('offline') != '1'
     try:
         records_dict = _load_records_dict()
+        active_tickers = [t for t, recs in records_dict.items() if recs]
+        resolved_names = {}
+        try:
+            import stock_name_store
+            resolved_names = stock_name_store.resolve_stock_names(
+                active_tickers, allow_remote=allow_remote, data_dir=DATA_DIR
+            )
+        except Exception:
+            resolved_names = {}
+
         stocks_summary = []
         for ticker, recs in records_dict.items():
             if not recs:
@@ -293,11 +308,12 @@ def get_trading_portfolio_summary():
             name, latest_price, source = _resolve_latest_quote(
                 ticker, allow_remote=(allow_remote and has_net_pos)
             )
+            stock_name = name or resolved_names.get(ticker, '')
             item = compute_stock_fifo_pnl(
                 ticker=ticker,
                 records=recs,
                 latest_price=latest_price,
-                stock_name=name,
+                stock_name=stock_name,
                 price_source=source,
             )
             stocks_summary.append(item)
@@ -360,10 +376,19 @@ def add_trading_record():
             'shares': shares,
         })
         _save_records_dict(records_dict)
+        stock_name = ''
+        try:
+            import stock_name_store
+            stock_name = stock_name_store.get_stock_name(
+                full_stock_code, allow_remote=True, data_dir=DATA_DIR
+            )
+        except Exception:
+            pass
         return jsonify({
             'success': True,
             'message': '交易记录添加成功',
             'stock_code': full_stock_code,
+            'stock_name': stock_name,
         })
     except Exception as e:
         return jsonify({'success': False, 'message': f'添加交易记录失败：{str(e)}'})

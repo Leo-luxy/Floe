@@ -18,36 +18,47 @@ def get_stocks():
         data_dir = DATA_DIR
     except Exception:
         data_dir = 'data'
-    stocks = []
-    
+    codes = []
+
     if os.path.exists(data_dir):
         for stock_dir in os.listdir(data_dir):
-            # 检查是否是股票目录（包含.SH或.SZ后缀）
-            if '.SH' in stock_dir or '.SZ' in stock_dir:
-                # 提取股票代码和名称
-                stock_code = stock_dir
-                stock_name = stock_code  # 暂时使用股票代码作为名称
-                
-                # 尝试从公司信息文件中获取股票名称
-                company_info_file = os.path.join(data_dir, stock_dir, f'{stock_dir}_company_basic.json')
-                if os.path.exists(company_info_file):
-                    try:
-                        with open(company_info_file, 'r', encoding='utf-8') as f:
-                            company_info = json.load(f)
-                            # 尝试从 basic_info 中获取公司简称或股票简称
-                            if 'basic_info' in company_info:
-                                if '公司简称' in company_info['basic_info']:
-                                    stock_name = company_info['basic_info']['公司简称']
-                                elif '股票简称' in company_info['basic_info']:
-                                    stock_name = company_info['basic_info']['股票简称']
-                    except:
-                        pass
-                
-                stocks.append({
-                    'code': stock_code,
-                    'name': stock_name
-                })
-    
+            if ('.SH' in stock_dir or '.SZ' in stock_dir or '.BJ' in stock_dir) and os.path.isdir(
+                os.path.join(data_dir, stock_dir)
+            ):
+                codes.append(stock_dir)
+
+    codes.sort()
+    name_map = {}
+    try:
+        import stock_name_store
+        name_map = stock_name_store.resolve_stock_names(
+            codes, allow_remote=False, data_dir=data_dir
+        )
+    except Exception:
+        name_map = {}
+
+    stocks = []
+    for stock_code in codes:
+        stock_name = name_map.get(stock_code) or stock_code
+        if stock_name == stock_code:
+            company_info_file = os.path.join(data_dir, stock_code, f'{stock_code}_company_basic.json')
+            if os.path.exists(company_info_file):
+                try:
+                    with open(company_info_file, 'r', encoding='utf-8') as f:
+                        company_info = json.load(f)
+                        if 'basic_info' in company_info:
+                            if '公司简称' in company_info['basic_info']:
+                                stock_name = company_info['basic_info']['公司简称']
+                            elif '股票简称' in company_info['basic_info']:
+                                stock_name = company_info['basic_info']['股票简称']
+                except Exception:
+                    pass
+
+        stocks.append({
+            'code': stock_code,
+            'name': stock_name
+        })
+
     return jsonify({
         'success': True,
         'stocks': stocks

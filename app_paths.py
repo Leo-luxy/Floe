@@ -482,6 +482,10 @@ def get_trading_records_file() -> str:
     return os.path.join(get_user_data_dir(), 'trading_records.py')
 
 
+def get_stock_names_file() -> str:
+    return os.path.join(get_user_data_dir(), 'stock_names.json')
+
+
 def get_task_cache_file() -> str:
     return os.path.join(get_user_data_dir(), '.task_status_cache.json')
 

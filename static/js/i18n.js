@@ -349,7 +349,6 @@
         '输入6位代码研判...': '6-digit code for AI...',
         '🔍 搜索结果中的代码...': '🔍 Filter ticker code...',
         '股票代码 如 300433': 'Ticker e.g. 300433',
-        '名称（留空自动识别）': 'Name (auto if blank)',
         '搜索代码或名称...': 'Filter code or name...',
         '筛选股票代码...': 'Filter ticker...',
         '例如 300433': 'e.g. 300433',
