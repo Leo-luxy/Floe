@@ -8,11 +8,11 @@
 
 <p align="center">
   <b>A-Share Screener & Multi-Dimensional AI Quantitative Workbench Tailored for CN Investors</b><br>
-  <sub>Version: <b>v2.2.2</b> ｜ <a href="https://myfloeapp.com"><b>Official Website</b></a> ｜ <a href="README.md">简体中文</a> · <b>English</b></sub>
+  <sub>Version: <b>v2.3.1</b> ｜ <a href="https://myfloeapp.com"><b>Official Website</b></a> ｜ <a href="README.md">简体中文</a> · <b>English</b></sub>
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v2.2.2-2563eb.svg" alt="Version">
+  <img src="https://img.shields.io/badge/Version-v2.3.1-2563eb.svg" alt="Version">
   <a href="https://myfloeapp.com"><img src="https://img.shields.io/badge/Website-myfloeapp.com-0ea5e9.svg" alt="Website"></a>
   <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%20%7C%20Linux-0f172a.svg" alt="Platform">
   <img src="https://img.shields.io/badge/Distribution-Desktop%20%7C%20Homebrew%20%7C%20npm%20%7C%20Source-059669.svg" alt="Distribution">
@@ -48,7 +48,7 @@ It automatically collects and cryptographically verifies scattered market eviden
 ──────────────────────           ──────────────────────            ──────────────────────────────
 5,000+ A-share Tushare scan ──▶  Curate core watch universe  ──▶   Default Simple (MA5 > MA20)
 Unified trade-date snapshot      Synced live signal badges         Symmetric entry/exit + 3d cooldown
-New-entry-only filtering         Inline rename & 1-click jump      Local cohort performance tracker
+New-entry-only filtering         Auto stock names & 1-click jump  Local cohort performance tracker
 ```
 
 - **Signal-First Market Screener (`01`)**: Freezes a single verified trade date across the entire batch and strictly displays **new entries triggered on that exact trade date** (`Entry Date == Data As-Of`), automatically filtering out older carry-over holdings and Beijing Stock Exchange (`.BJ`) tickers while archiving every successful batch under `selection_history/<YYYYMMDD>/`.
@@ -126,9 +126,9 @@ Download the prebuilt bundle for your OS from **[GitHub Releases](https://github
 
 | OS | Package | First-Launch Notes |
 |:---|:---|:---|
-| **macOS** (Apple Silicon / Intel) | `Floe-v2.2.2-macos-*.dmg` | Drag `Floe.app` to `Applications`. If macOS Gatekeeper warns about an unverified developer on first launch, run once in Terminal:<br>`xattr -cr /Applications/Floe.app` |
-| **Windows 10 / 11** (x64) | `Floe-v2.2.2-windows-x64.zip` | Extract and double-click `Floe.exe` |
-| **Linux** (Ubuntu 22.04+ x64) | `Floe-v2.2.2-linux-x86_64.AppImage` | `chmod +x Floe-*.AppImage && ./Floe-*.AppImage` |
+| **macOS** (Apple Silicon / Intel) | `Floe-v2.3.1-macos-*.dmg` | Drag `Floe.app` to `Applications`. If macOS Gatekeeper warns about an unverified developer on first launch, run once in Terminal:<br>`xattr -cr /Applications/Floe.app` |
+| **Windows 10 / 11** (x64) | `Floe-v2.3.1-windows-x64.zip` | Extract and double-click `Floe.exe` |
+| **Linux** (Ubuntu 22.04+ x64) | `Floe-v2.3.1-linux-x86_64.AppImage` | `chmod +x Floe-*.AppImage && ./Floe-*.AppImage` |
 
 > 💾 **Upgrade-Safe User Data**: Packaged builds isolate all user settings, watchlists, trading ledgers, and market data under your OS standard app-data folder (`~/Library/Application Support/Floe` on macOS, `%APPDATA%\Floe` on Windows, `~/.local/share/floe` on Linux), so app upgrades never overwrite your data.
 
@@ -225,6 +225,8 @@ Bug reports, feature ideas, and pull requests are warmly welcome:
 
 | Version | Date | Highlights |
 |:---|:---|:---|
+| **v2.3.1** | 2026-12 | Filtered suspended zero-volume non-positive OHLC placeholder bars across all 4 QFQ daily providers so indicator provenance checks no longer fail with exit code 1; added auto-backup self-healing for legacy local QFQ files, pre-append OHLC validation, and indicator error-tail reporting in batch screening; **380** unit tests (379 passed, 1 skipped without local `data/`) |
+| **v2.3.0** | 2026-12 | Persistent stock name registry (`stock_name_store.py` with 7-day TTL refresh, ST/rename sync, delisted retention & ZIP backup), automatic stock names across backtest charts/reports and trading ledger, fixed `.BJ` (`920xxx`) suffix detection, one-field watchlist input, and compact two-line ledger history; **377** unit tests (376 passed, 1 skipped without local `data/`) |
 | **v2.2.2** | 2026-11 | Fixed empty pre-screened pool in "15m Front-Run Watch" caused by not reading isolated `.selection_snapshots/<run_id>/` indicators from batch filtering, added exact as-of date checks on fallback, and prioritized snapshot `_qfq.csv` for 15m alignment; **365** unit tests (364 passed, 1 skipped without local `data/`) |
 | **v2.2.1** | 2026-11 | Refined trading ledger dual-column layout, unwrapped stock names, price-source subline, single-line signed PnL amounts, `N lots` action, and full-row click to load ledger history; theme-aware light/dark native scrollbars; **364** unit tests (363 passed, 1 skipped without local `data/`) |
 | **v2.2.0** | 2026-11 | 15m intraday K-line feed & non-blocking "15m Front-Run Watch" screener sidecar; horizon-separated quick AI reports (`short`/`medium`/`long`) with conclusion-first layout and `--mode price` freshness checks; date-grouped full summary reports, auto-cleanup of older-date sub-reports, and default summary open in Report Archive; content-hash screener freshness check; **362** unit tests |
@@ -252,5 +254,5 @@ Licensed under the **[MIT License](LICENSE)**.
 **⚖️ Disclaimer**: Floe is a software tool for quantitative research and technical learning only. Nothing generated by this software—including stock screening lists, backtest metrics, AI research reports, or trading plans—constitutes financial or investment advice. Investing in equity markets involves substantial risk; users assume full responsibility for their own investment decisions.
 
 <p align="center">
-  <sub>Made with ❤️ for A-Share quantitative investors · <b>Floe v2.2.2</b></sub>
+  <sub>Made with ❤️ for A-Share quantitative investors · <b>Floe v2.3.1</b></sub>
 </p>

@@ -1,3 +1,32 @@
+# v2.3.1 — 过滤前复权行情停牌零值伪 K 线 · 本地历史自动自愈 · 选股指标失败明细透传
+
+> 🛠️ 核心主题：**修复部分股票在停牌期间被上游数据源混入零成交占位伪 K 线（`open/high/low=0`）导致选股计算技术指标落盘校验失败（退出码 1）的问题，并补齐本地历史自愈与增量写入前完整性校验**。
+
+---
+
+## 🐛 修复
+
+- **前复权日线停牌零值占位伪 K 线过滤（`data_hub/providers/__init__.py`, `data_hub/providers/eastmoney.py`, `data_hub/providers/tencent.py`, `data_hub/providers/tushare_prov.py`, `data_collector.py`）**：
+  - 新增 `drop_suspended_zero_bars()` 并在新浪、东方财富、腾讯、Tushare 四大前复权日线通道及采集出口统一接入，自动剔除 `volume == 0`（且 `amount` 为 0 或空）同时 OHLC 含非正值的停牌占位记录，避免触发 `fingerprint_frame` 非正价格校验报错（退出码 1）及污染后续窗口技术指标；对 `volume > 0` 的真实异常价格记录仍严格保留给校验层拦截。
+- **本地历史遗留停牌脏行自动自愈与增量落盘前校验（`data_collector.py`）**：
+  - `update_ticker_incremental()` 读取本地历史前复权文件时，若检测到遗留停牌零值占位行且清理后通过完整性校验，自动将旧文件备份至 `backup/qfq/` 并原子重写修复；若存在非停牌真实 OHLC 损坏则返回退出码 `3` 触发全量重建。
+  - 首次或增量追加 `new_rows` 落盘前新增 `validate_rebuild_frame` 完整性校验，未通过时返回退出码 `2` 拒绝写入，防止异常记录污染本地文件。
+
+---
+
+## ⚡ 优化
+
+- **批筛单股指标计算失败明细透传（`stocks_filter/batch_backtest_filter.py`）**：
+  - 当 `stock_daily_indicator_calculator.py` 非零退出时，在降级状态原因中附带子进程错误尾部摘要，便于从前端提示直接定位原因。
+
+---
+
+## ✅ 质量
+
+- 在 `tests/test_collector_adjust.py` 新增 `SuspendedZeroBarTest`（覆盖首次抓取/`--rebuild` 停牌零值过滤、本地历史无新日与有新日自动备份自愈、有成交损坏新行拒绝写入）；全量回归单元测试扩充至 **380 项**（发布仓库运行 379 项全部通过，另 1 项因无本地 `data/` 目录条件跳过）。
+
+---
+
 # v2.3.0 — 永久股票名称映射表 · 回测与买卖台账自动显名 · 关注池极简录入与窄栏流水优化
 
 > 🚀 核心主题：**新增统一的永久股票代码与简称映射表机制，彻底打通策略回测与买卖台账全链路自动显名，支持新上市、更名/ST 刷新与退市保底，同时精简关注池录入并重构台账左下角窄栏原始流水展示**。

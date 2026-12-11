@@ -8,11 +8,11 @@
 
 <p align="center">
   <b>适合中国宝宝体质的 A 股选股与 AI 量化工作台</b><br>
-  <sub>当前版本：<b>v2.2.2</b> ｜ <a href="https://myfloeapp.com"><b>官方网站</b></a> ｜ <b>中文</b> · <a href="README_EN.md">English</a></sub>
+  <sub>当前版本：<b>v2.3.1</b> ｜ <a href="https://myfloeapp.com"><b>官方网站</b></a> ｜ <b>中文</b> · <a href="README_EN.md">English</a></sub>
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v2.2.2-2563eb.svg" alt="Version">
+  <img src="https://img.shields.io/badge/Version-v2.3.1-2563eb.svg" alt="Version">
   <a href="https://myfloeapp.com"><img src="https://img.shields.io/badge/Website-myfloeapp.com-0ea5e9.svg" alt="Website"></a>
   <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%20%7C%20Linux-0f172a.svg" alt="Platform">
   <img src="https://img.shields.io/badge/Distribution-Desktop%20%7C%20Homebrew%20%7C%20npm%20%7C%20Source-059669.svg" alt="Distribution">
@@ -52,7 +52,7 @@
 ──────────────────────          ──────────────────────            ──────────────────────
 Tushare 全市场 5000+ 扫描  ──▶   沉淀核心自选标的            ──▶    默认简化版 (MA5 > MA20)
 整批冻结唯一交易日快照             实时同步回测信号徽章                 对称入离场 + 3 日冷却期
-仅展示「当日新入场」标的           行内改名 · 一键跳图表/研判/记账       本机历次选股表现追踪
+仅展示「当日新入场」标的           自动显名 · 一键跳图表/研判/记账       本机历次选股表现追踪
 ```
 
 - **只看真信号**：`01 市场选股` 默认严格过滤 `入场日期 == 数据截止日` 的**当日新触发标的**，自动剔除早期入场的存量持仓副产物与北交所股票；每次成功批次自动归档至 `selection_history/<YYYYMMDD>/` 供随时复盘。
@@ -137,9 +137,9 @@ Tushare 全市场 5000+ 扫描  ──▶   沉淀核心自选标的            
 
 | 操作系统 | 安装包格式 | 安装与首次打开说明 |
 |:---|:---|:---|
-| **macOS**（Apple Silicon / Intel） | `Floe-v2.2.2-macos-*.dmg` | 打开 DMG 将 `Floe.app` 拖入「应用程序」。若首次打开提示“无法验证开发者”，在终端执行一次：<br>`xattr -cr /Applications/Floe.app` |
-| **Windows 10 / 11**（x64） | `Floe-v2.2.2-windows-x64.zip` | 解压后运行目录内的 `Floe.exe`（可右键发送到桌面快捷方式） |
-| **Linux**（Ubuntu 22.04+ 等 x64） | `Floe-v2.2.2-linux-x86_64.AppImage` | 赋予可执行权限后直接运行：<br>`chmod +x Floe-*.AppImage && ./Floe-*.AppImage` |
+| **macOS**（Apple Silicon / Intel） | `Floe-v2.3.1-macos-*.dmg` | 打开 DMG 将 `Floe.app` 拖入「应用程序」。若首次打开提示“无法验证开发者”，在终端执行一次：<br>`xattr -cr /Applications/Floe.app` |
+| **Windows 10 / 11**（x64） | `Floe-v2.3.1-windows-x64.zip` | 解压后运行目录内的 `Floe.exe`（可右键发送到桌面快捷方式） |
+| **Linux**（Ubuntu 22.04+ 等 x64） | `Floe-v2.3.1-linux-x86_64.AppImage` | 赋予可执行权限后直接运行：<br>`chmod +x Floe-*.AppImage && ./Floe-*.AppImage` |
 
 > 💾 **升级不丢数据**：桌面打包版的个人配置、自选股、交易台账与行情缓存全部自动隔离存储在系统用户数据目录（macOS 为 `~/Library/Application Support/Floe`，Windows 为 `%APPDATA%\Floe`，Linux 为 `~/.local/share/floe`），覆盖升级安装包绝不丢失数据。
 
@@ -267,7 +267,7 @@ python floe_app.py
 | 模块 | 核心用途 | 预计耗时 | 使用要点 |
 |:---|:---|:---|:---|
 | **01 · 市场选股** | 全市场 5000+ 股票趋势扫描 | 3–5 分钟 | 需配置 Tushare Token。18:00 前按上一交易日快照，18:00 后按当日；列表仅聚焦展示**当日新入场标的**，可一键加入关注池 |
-| **02 · 关注股票池** | 核心自选股信号总览与调度 | 即时 | 自动同步最新回测信号（`可入场` / `持有` / `观望`），点击名称旁的 `✎` 可直接改名，一键直达回测图、AI 研判或记账 |
+| **02 · 关注股票池** | 核心自选股信号总览与调度 | 即时 | 自动同步最新回测信号（`可入场` / `持有` / `观望`），依托永久股票名称映射表输入代码即自动识别简称（支持更名/ST 刷新与退市保底），一键直达回测图、AI 研判或记账 |
 | **03 · 策略回测与监控** | 关注池趋势回测与纪律监控 | 1–2 分钟 | 默认启用**简化版（`MA5 > MA20`）**；支持查看实时监控报告、**本机历次选股表现追踪**及逐股 K 线买卖点图表（支持键盘 `←` `→` 翻图） |
 | **⚡ 个股 AI 研判** | 快速技术复盘 / 五维完整排雷 | ~30 秒 / 3–5 分钟 | 日常盯盘选「快速技术研判」（支持短/中/长周期视角）；重仓建仓前选「五维两层完整决策」做全量基本面排雷与持仓计划 |
 | **🌐 板块与指数 AI** | 大盘与申万/东财行业轮动研判 | 2–3 分钟 | 首次使用先点「⬇ 更新数据」（约 1 分钟），随后即可对大盘指数、行业板块、港股指数做超额收益与趋势研判 |
@@ -305,7 +305,7 @@ python stocks_filter/step2_daily_basic.py                         # Step 2: 合�
 python stocks_filter/step3_filter.py                              # Step 3: 多条件初筛
 python stocks_filter/batch_backtest_filter.py                     # Step 4: 隔离快照批量回测精筛 → final_holdings.csv
 
-# 6. 运行全套回归单元测试（309 项）
+# 6. 运行全套回归单元测试（380 项）
 python -m unittest discover -s tests -t .
 ```
 
@@ -377,6 +377,8 @@ Floe 内置了 `net_guard.py` 网络守护，默认对东方财富、新浪财�
 
 | 版本 | 日期 | 主要变更 |
 |:---|:---|:---|
+| **v2.3.1** | 2026-12 | 修复前复权日线在停牌期混入零成交占位伪 K 线（`open/high/low=0`）导致选股计算技术指标落盘校验失败（退出码 1）的问题；四源日线统一过滤停牌零值行，增量更新支持本地历史遗留脏行自动备份清理与新行写入前完整性校验，批筛透传指标失败错误尾部；**380 项**回归测试（运行 379 项通过，1 项无本地 `data/` 跳过） |
+| **v2.3.0** | 2026-12 | 新增永久股票名称映射表（`stock_name_store.py`，7 天 TTL 复核、更名/ST 热更新、退市保底与 ZIP 备份），打通策略回测、监控报告与买卖台账全链路自动显名；修复北交所 `920xxx` 等号段识别；精简关注池为单框自动识名，并将台账左下角原始流水重构为两行窄栏布局；**377 项**回归测试（运行 376 项通过，1 项无本地 `data/` 跳过） |
 | **v2.2.2** | 2026-11 | 修复「15m 抢跑备选」未读取第 4 步隔离快照目录 `.selection_snapshots/<run_id>/` 日线指标导致初筛蓄势池为空的问题，增加截止日校验防旧指标误入并优先使用快照前复权数据对齐 15m；**365 项**回归测试（运行 364 项通过，1 项无本地 `data/` 跳过） |
 | **v2.2.1** | 2026-11 | 买卖台账双栏布局与整行点选流水交互优化（收窄左侧宽度、股票名称防折行、价格来源标签下置、盈亏金额正负号与数值同行展示、操作列精简为 `n 手明细`）；全面适配深/浅色主题原生滚动条样式；**364 项**回归测试（运行 363 项通过，1 项无本地 `data/` 跳过） |
 | **v2.2.0** | 2026-11 | 新增 15m 细粒度行情路由与「15m 抢跑备选」选股侧轨；快速研判按短/中/长线独立命名与读取、置顶 AI 结论并切换 `--mode price`；完整分析按日期分块展示总报告并自动清理更早日期旧子报告，归档中心默认打开最新总报告；按内容指纹校验选股更新提示消除回测后误报；**362 项**回归测试 |
@@ -416,5 +418,5 @@ Floe 内置了 `net_guard.py` 网络守护，默认对东方财富、新浪财�
 **⚖️ 免责声明**：本软件及文档仅为**个人量化研究与技术学习工具**。软件内生成的所有选股名单、回测绩效、AI 分析报告及交易计划**均不构成任何证券投资建议**。股市有风险，入市需谨慎，使用者依据本软件做出的任何投资决策及盈亏后果均由使用者本人独立承担。
 
 <p align="center">
-  <sub>Made with ❤️ for A-Share quantitative investors · <b>Floe v2.2.2</b></sub>
+  <sub>Made with ❤️ for A-Share quantitative investors · <b>Floe v2.3.1</b></sub>
 </p>

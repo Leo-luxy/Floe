@@ -312,7 +312,8 @@ def process_single_stock(ticker, skip_data_collection=False, skip_indicators=Fal
         )
         indicator_code = run_command_status(cmd, f"计算 {ticker} 技术指标")
         if indicator_code != 0:
-            return 'failed', f'技术指标计算失败（退出码 {indicator_code}）', None
+            detail = f"：{_LAST_CMD_ERROR_TAIL}" if _LAST_CMD_ERROR_TAIL else ""
+            return 'failed', f'技术指标计算失败（退出码 {indicator_code}{detail}）', None
         try:
             meta = indicator_provenance.validate_indicators(
                 ticker, data_dir=DATA_DIR, expected_asof=expected_asof)

@@ -14,7 +14,12 @@ import pandas as pd
 import requests
 
 import net_guard
-from data_hub.providers import normalize_kline_15m_df, normalize_ticker, to_prefix_symbol
+from data_hub.providers import (
+    drop_suspended_zero_bars,
+    normalize_kline_15m_df,
+    normalize_ticker,
+    to_prefix_symbol,
+)
 from data_hub.transport import get_transport
 
 
@@ -118,6 +123,9 @@ def fetch_stock_qfq_daily(
     out = pd.DataFrame(parsed)
     out["date"] = pd.to_datetime(out["date"], errors="coerce").dt.date
     out = out.dropna(subset=["date", "open", "high", "low", "close", "volume"])
+    out = drop_suspended_zero_bars(out)
+    if out.empty:
+        raise ValueError(f"腾讯前复权日线有效记录为空: {symbol}")
     out = out.sort_values("date").drop_duplicates(subset=["date"], keep="last").reset_index(drop=True)
     return out
 

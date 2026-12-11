@@ -459,5 +459,90 @@ class CliGuardTest(CollectorTestBase):
             self.assertEqual(len(read_csv(path)), 80)
 
 
+class SuspendedZeroBarTest(CollectorTestBase):
+    """停牌零值占位伪 K 线过滤、本地遗留自愈与真实损坏行拦截。"""
+
+    def _frame_with_suspended_bar(self, rows=30, start=date(2024, 10, 1)):
+        days = business_days(start, rows)
+        frame = make_qfq_frame(days, [25.0 + i * 0.1 for i in range(rows)])
+        mid = rows // 2
+        frame.loc[mid, "open"] = 0.0
+        frame.loc[mid, "high"] = 0.0
+        frame.loc[mid, "low"] = 0.0
+        frame.loc[mid, "close"] = 27.53
+        frame.loc[mid, "volume"] = 0.0
+        frame.loc[mid, "amount"] = 0.0
+        return frame, pd.to_datetime(frame.loc[mid, "date"]).strftime("%Y-%m-%d")
+
+    def test_first_fetch_and_rebuild_drop_suspended_zero_bars(self):
+        import backtest_artifacts
+
+        frame, bad_date = self._frame_with_suspended_bar()
+        self.fetch_result = frame
+
+        code, output = self.run_main(["--ticker", TICKER])
+        self.assertEqual(code, dc.EXIT_OK, output)
+        saved = self.read_local()
+        self.assertEqual(len(saved), len(frame) - 1)
+        self.assertNotIn(bad_date, saved["date"].tolist())
+        backtest_artifacts.fingerprint_frame(saved, backtest_artifacts.MARKET_COLUMNS)
+
+        # --rebuild 遇到同样带停牌零值占位行的数据也能自动过滤并通过校验
+        self.fetch_result = frame
+        code_rb, output_rb = self.run_main(["--ticker", TICKER, "--rebuild"])
+        self.assertEqual(code_rb, dc.EXIT_OK, output_rb)
+        saved_rb = self.read_local()
+        self.assertEqual(len(saved_rb), len(frame) - 1)
+        self.assertNotIn(bad_date, saved_rb["date"].tolist())
+        backtest_artifacts.fingerprint_frame(saved_rb, backtest_artifacts.MARKET_COLUMNS)
+
+    def test_legacy_local_suspended_zero_bar_auto_healed(self):
+        frame, bad_date = self._frame_with_suspended_bar(rows=30)
+
+        # 情形 1：无新交易日
+        self.write_local(frame)
+        self.fetch_result = frame.iloc[-15:].copy()
+        code, output = self.run_main(["--ticker", TICKER])
+        self.assertEqual(code, dc.EXIT_OK, output)
+        self.assertIn("已自动清理本地 1 条停牌零值占位行", output)
+        saved = self.read_local()
+        self.assertEqual(len(saved), len(frame) - 1)
+        self.assertNotIn(bad_date, saved["date"].tolist())
+        self.assertEqual(len(os.listdir(self.backup_dir)), 1)
+
+        # 情形 2：有新交易日
+        shutil.rmtree(self.backup_dir, ignore_errors=True)
+        self.write_local(frame)
+        local_last = pd.to_datetime(frame["date"].iloc[-1]).date()
+        new_days = business_days(local_last + timedelta(days=1), 3)
+        new_rows = make_qfq_frame(new_days, [30.1, 30.2, 30.3])
+        self.fetch_result = pd.concat([frame.iloc[-15:], new_rows], ignore_index=True)
+
+        code2, output2 = self.run_main(["--ticker", TICKER])
+        self.assertEqual(code2, dc.EXIT_OK, output2)
+        self.assertIn("已自动清理本地 1 条停牌零值占位行", output2)
+        saved2 = self.read_local()
+        self.assertEqual(len(saved2), len(frame) - 1 + 3)
+        self.assertNotIn(bad_date, saved2["date"].tolist())
+        self.assertEqual(len(os.listdir(self.backup_dir)), 1)
+
+    def test_nonzero_volume_invalid_ohlc_rejected_on_incremental(self):
+        local = self.local_frame()
+        self.write_local(local)
+        before = self.file_bytes()
+
+        overlap = local.iloc[-15:].copy()
+        local_last = pd.to_datetime(local["date"].iloc[-1]).date()
+        bad_new = make_qfq_frame(business_days(local_last + timedelta(days=1), 2), [14.1, 14.2])
+        bad_new.loc[1, "open"] = 0.0
+        bad_new.loc[1, "volume"] = 1000000.0
+        self.fetch_result = pd.concat([overlap, bad_new], ignore_index=True)
+
+        code, output = self.run_main(["--ticker", TICKER])
+        self.assertEqual(code, dc.EXIT_FETCH_FAILED, output)
+        self.assertIn("未通过完整性校验", output)
+        self.assertEqual(self.file_bytes(), before)
+
+
 if __name__ == "__main__":
     unittest.main()

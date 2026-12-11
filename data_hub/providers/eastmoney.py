@@ -18,6 +18,7 @@ import pandas as pd
 
 from data_hub import market_cache
 from data_hub.providers import (
+    drop_suspended_zero_bars,
     normalize_kline_15m_df,
     normalize_ticker,
     recent_quarter_dates,
@@ -159,6 +160,7 @@ def fetch_stock_qfq_daily(
     ]
     out = out[["date", "open", "high", "low", "close", "volume", "amount", "outstanding_share", "turnover"]]
     out = out.dropna(subset=["date", "open", "high", "low", "close", "volume", "amount"])
+    out = drop_suspended_zero_bars(out)
     out = out.sort_values("date").drop_duplicates(subset=["date"], keep="last").reset_index(drop=True)
     if out.empty:
         raise ValueError(f"东方财富前复权日线解析为空: {symbol}")

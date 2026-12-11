@@ -82,6 +82,38 @@ def normalize_kline_15m_df(rows: List[dict], datalen: int = 240, symbol: str = "
     return out[KLINE_15M_COLUMNS].reset_index(drop=True)
 
 
+def drop_suspended_zero_bars(df: "pd.DataFrame") -> "pd.DataFrame":
+    """剔除停牌期间混入的零成交占位伪 K 线（volume==0 且 OHLC 含非正数）。
+
+    注意：仅清理无成交零价占位行；若成交量 > 0 但 OHLC 出现非正数，说明真实行情损坏，
+    必须保留给后续校验逻辑拦截，不得静默吞掉。
+    """
+    import pandas as pd
+
+    if df is None or getattr(df, "empty", True):
+        return df
+    required = {"open", "high", "low", "close", "volume"}
+    if not required.issubset(df.columns):
+        return df
+
+    op = pd.to_numeric(df["open"], errors="coerce")
+    hi = pd.to_numeric(df["high"], errors="coerce")
+    lo = pd.to_numeric(df["low"], errors="coerce")
+    cl = pd.to_numeric(df["close"], errors="coerce")
+    vol = pd.to_numeric(df["volume"], errors="coerce")
+
+    zero_trade = vol == 0
+    if "amount" in df.columns:
+        amt = pd.to_numeric(df["amount"], errors="coerce")
+        zero_trade = zero_trade & (amt.isna() | (amt == 0))
+
+    non_positive_ohlc = (op <= 0) | (hi <= 0) | (lo <= 0) | (cl <= 0)
+    mask = zero_trade & non_positive_ohlc
+    if not bool(mask.any()):
+        return df
+    return df.loc[~mask].copy()
+
+
 def recent_quarter_dates(years: int = 3) -> List[str]:
     """按时间倒序生成最近 N 年内截至今日的季度报告期末日期列表。"""
     today_str = datetime.now().strftime("%Y-%m-%d")

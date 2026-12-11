@@ -11,7 +11,7 @@ from typing import Optional
 
 import pandas as pd
 
-from data_hub.providers import normalize_ticker
+from data_hub.providers import drop_suspended_zero_bars, normalize_ticker
 
 
 def _get_pool():
@@ -78,6 +78,7 @@ def fetch_stock_qfq_daily(
     out["outstanding_share"] = 0.0
     out["turnover"] = 0.0
     out = out.dropna(subset=["date", "open", "high", "low", "close", "volume", "amount"])
+    out = drop_suspended_zero_bars(out)
     out = out.sort_values("date").drop_duplicates(subset=["date"], keep="last").reset_index(drop=True)
     if out.empty:
         raise ValueError(f"Tushare 前复权日线解析为空: {full_code}")

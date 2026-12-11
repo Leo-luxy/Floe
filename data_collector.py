@@ -27,6 +27,7 @@ try:
 except Exception:
     pass
 from net_guard import ensure_network_ready, retry_on_proxy_error, apply_collector_socket_timeout
+from data_hub.providers import drop_suspended_zero_bars
 
 ensure_network_ready()
 
@@ -232,6 +233,7 @@ def stock_zh_a_daily(
     except:  # noqa: E722
         pass
     data_df = data_df.astype("float")
+    data_df = drop_suspended_zero_bars(data_df)
     r = requests.get(zh_sina_a_stock_amount_url.format(symbol, symbol))
     amount_data_json = demjson.decode(r.text[r.text.find("[") : r.text.rfind("]") + 1])
     amount_data_df = pd.DataFrame(amount_data_json)
@@ -276,6 +278,7 @@ def stock_zh_a_daily(
         temp_df.drop_duplicates(inplace=True)
         temp_df.reset_index(inplace=True)
         temp_df["date"] = pd.to_datetime(temp_df["date"], errors="coerce").dt.date
+        temp_df = drop_suspended_zero_bars(temp_df).reset_index(drop=True)
         return temp_df
     if adjust == "hfq":
         res = requests.get(zh_sina_a_stock_hfq_url.format(symbol))
@@ -319,6 +322,7 @@ def stock_zh_a_daily(
         temp_df.dropna(inplace=True)
         temp_df.reset_index(inplace=True)
         temp_df["date"] = pd.to_datetime(temp_df["date"], errors="coerce").dt.date
+        temp_df = drop_suspended_zero_bars(temp_df).reset_index(drop=True)
         return temp_df
 
     if adjust == "qfq":
@@ -363,6 +367,7 @@ def stock_zh_a_daily(
         temp_df.dropna(inplace=True)
         temp_df.reset_index(inplace=True)
         temp_df["date"] = pd.to_datetime(temp_df["date"], errors="coerce").dt.date
+        temp_df = drop_suspended_zero_bars(temp_df).reset_index(drop=True)
         return temp_df
 
 
@@ -391,6 +396,7 @@ def stock_zh_a_cdr_daily(
     data_df.index = pd.to_datetime(data_df["date"])
     del data_df["date"]
     data_df = data_df.astype("float")
+    data_df = drop_suspended_zero_bars(data_df)
     temp_df = data_df[start_date:end_date].copy()
     temp_df["open"] = pd.to_numeric(temp_df["open"])
     temp_df["high"] = pd.to_numeric(temp_df["high"])
@@ -708,23 +714,25 @@ def _fetch_qfq_history(stock_symbol, start_date, end_date):
         or _fetch_qfq_fallback_no_v8 is not _ORIG_QFQ_FALLBACK_NO_V8
     ):
         try:
-            return retry_on_proxy_error(
+            df = retry_on_proxy_error(
                 stock_zh_a_daily,
                 symbol=stock_symbol,
                 start_date=start_date,
                 end_date=end_date,
                 adjust="qfq",
             )
+            return drop_suspended_zero_bars(df) if df is not None else df
         except Exception as primary_exc:
             err_str = f"{type(primary_exc).__name__}: {primary_exc}".lower()
             if any(k in err_str for k in ("mini_racer", "miniracer", "libnotfound", "dll", "icudtl", "importerror", "modulenotfounderror")):
                 print(f"提示：检测到本机 V8 解密组件受限（{primary_exc}），自动切换纯 JSON 前复权备用通道抓取 {stock_symbol}")
-                return retry_on_proxy_error(
+                df = retry_on_proxy_error(
                     _fetch_qfq_fallback_no_v8,
                     symbol=stock_symbol,
                     start_date=start_date,
                     end_date=end_date,
                 )
+                return drop_suspended_zero_bars(df) if df is not None else df
             raise
 
     import data_hub
@@ -732,13 +740,14 @@ def _fetch_qfq_history(stock_symbol, start_date, end_date):
     def _log_switch(src_name, nxt_name, exc):
         print(f"提示：前复权主源 {src_name} 暂不可用（{exc}），自动切换备用数据源 {nxt_name} 抓取 {stock_symbol}")
 
-    return data_hub.fetch(
+    df = data_hub.fetch(
         "stock_qfq_daily",
         symbol=stock_symbol,
         start_date=start_date,
         end_date=end_date,
         on_fallback=_log_switch,
     )
+    return drop_suspended_zero_bars(df) if df is not None else df
 
 
 def _sleep_between_fetches():
@@ -794,6 +803,39 @@ def update_ticker_incremental(ticker_code, qfq_file, stock_symbol, end_date):
             print("本地文件没有可用日期，无法校验复权基准；请用 --rebuild 重建")
             return EXIT_FETCH_FAILED
         local_df = normalized
+
+        cleaned_local = drop_suspended_zero_bars(local_df)
+        if cleaned_local is None or cleaned_local.empty:
+            print("本地文件清理停牌占位行后为空，无法校验复权基准；请用 --rebuild 重建")
+            return EXIT_FETCH_FAILED
+        cleaned_local = cleaned_local.reset_index(drop=True)
+        local_errors = validate_rebuild_frame(cleaned_local, old_df=None)
+        if local_errors:
+            print("本地行情存在异常记录，请用 --rebuild 重建，原因：")
+            for msg in local_errors:
+                print(f"  - {msg}")
+            return EXIT_BASIS_CHANGED
+        if len(cleaned_local) < len(local_df):
+            dropped_count = len(local_df) - len(cleaned_local)
+            tmp_clean = qfq_file + ".clean.tmp"
+            try:
+                backup_file = backup_old_qfq(qfq_file, ticker_code, local_df)
+                write_qfq_frame(cleaned_local, tmp_clean, header=True, mode="w")
+                os.replace(tmp_clean, qfq_file)
+                print(
+                    f"已自动清理本地 {dropped_count} 条停牌零值占位行"
+                    f"（旧文件已备份到 {backup_file}）"
+                )
+                local_df = cleaned_local
+            except Exception as exc:
+                print(f"清理本地停牌占位行失败: {exc}")
+                return EXIT_FETCH_FAILED
+            finally:
+                if os.path.exists(tmp_clean):
+                    try:
+                        os.remove(tmp_clean)
+                    except OSError:
+                        pass
 
     if local_df is not None:
         last_date = local_df["date"].iloc[-1]
@@ -856,6 +898,11 @@ def update_ticker_incremental(ticker_code, qfq_file, stock_symbol, end_date):
         print("本地文件列结构与本次抓取不一致（"
               f"本地 {len(local_df.columns)} 列 / 本次抓取 {len(new_rows.columns)} 列），"
               "拒绝追加；请用 --rebuild 重建")
+        return EXIT_FETCH_FAILED
+
+    new_errors = validate_rebuild_frame(new_rows.reset_index(drop=True), old_df=None)
+    if new_errors:
+        print(f"本次抓取的新增行情未通过完整性校验，拒绝写入：{'；'.join(new_errors)}")
         return EXIT_FETCH_FAILED
 
     try:
