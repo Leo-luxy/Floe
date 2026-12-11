@@ -624,69 +624,58 @@ class MultiStrategyAnalyzer:
     def get_ai_analysis(self, prompt, ai_config):
         """获取AI分析结果，支持自动尝试多个备用模型"""
         try:
-            import ollama
-            
+            from llm_client import call_ai_chat
+            from user_settings import describe_ai_backend
+
             temperature = ai_config.get('temperature', 0.3)
             max_tokens = ai_config.get('max_tokens', 16000)
             base_url = ai_config.get('base_url', 'http://localhost:11434')
-            
+
             # 收集要尝试的模型列表
             models_to_try = [ai_config.get('model', 'gemma3:latest')]
             fallback_models = ai_config.get('fallback_models', [])
             for m in fallback_models:
                 if m not in models_to_try:
                     models_to_try.append(m)
-            
-            from user_settings import describe_ai_backend
+
             print(f"正在请求 {describe_ai_backend(ai_config)}...")
             if ai_config.get('provider') != 'api':
                 print(f"  - 服务地址: {base_url}")
             print(f"  - 将尝试 {len(models_to_try)} 个模型: {models_to_try}")
-            
-            client = ollama.Client(host=base_url)
-            
+
             for i, model in enumerate(models_to_try):
                 try:
                     print(f"\n  [尝试 {i+1}/{len(models_to_try)}] 模型: {model}")
                     print("    发送请求中...")
-                    
-                    # 构建 options 字典 - 注意：某些模型不设置 num_predict 更好
-                    options_dict = {"temperature": temperature}
-                    
-                    # 对某些模型不设置 num_predict，因为设置过小会导致空输出
-                    # gemma4, qwen3.5 等模型最好不设置 num_predict
-                    if not (model.startswith('gemma4') or model.startswith('qwen3.5')):
-                        options_dict["num_predict"] = max_tokens
-                    
-                    response = client.chat(
+
+                    # gemma4 / qwen3.5 等模型不设置 num_predict，避免过早截断导致空输出
+                    omit_limit = model.startswith('gemma4') or model.startswith('qwen3.5')
+                    ai_content = call_ai_chat(
+                        prompt,
+                        ai_config=ai_config,
+                        system_prompt="你是一位专业的金融分析师，擅长股票技术分析和投资建议。请用中文回复。",
                         model=model,
-                        messages=[
-                            {"role": "system", "content": "你是一位专业的金融分析师，擅长股票技术分析和投资建议。请用中文回复。"},
-                            {"role": "user", "content": prompt}
-                        ],
-                        options=options_dict
+                        temperature=temperature,
+                        num_predict=max_tokens,
+                        omit_max_tokens=omit_limit,
                     )
-                    
-                    ai_content = response['message']['content']
-                    
+
                     if ai_content and len(ai_content.strip()) > 20:
                         print(f"    ✓ AI响应成功! 长度: {len(ai_content)} 字符")
                         return ai_content
-                    else:
-                        print(f"    ⚠ 响应过短或为空，尝试下一个模型...")
-                        
+                    print("    ⚠ 响应过短或为空，尝试下一个模型...")
                 except Exception as model_error:
                     print(f"    ✗ 模型 '{model}' 失败: {model_error}")
                     continue
-            
+
             # 所有模型都失败了，使用程序化分析
             print("\n  所有AI模型都失败了，使用程序化分析作为备用方案")
             return self._generate_programmatic_fallback_analysis()
-            
+
         except Exception as e:
             from user_settings import describe_ai_backend
             print(f"  ❌ 调用 {describe_ai_backend(ai_config)} 时出错: {e}")
-            print(f"  - 使用程序化分析作为备用方案")
+            print("  - 使用程序化分析作为备用方案")
             return self._generate_programmatic_fallback_analysis()
     
     def _generate_programmatic_fallback_analysis(self):

@@ -40,7 +40,7 @@ def calculator_version():
 
 def _paths(ticker, data_dir):
     import re
-    if not re.fullmatch(r'[0-9]{6}.[A-Z]{2}', str(ticker)):
+    if not re.fullmatch(r'[0-9]{6}\.[A-Z]{2}', str(ticker)):
         raise IndicatorProvenanceError('无效的股票代码')
     if data_dir is None:
         from config import DATA_DIR
@@ -87,19 +87,37 @@ def write_indicators(df, ticker, data_dir=None, source_path=None, expected_sourc
         raise IndicatorProvenanceError(f'{ticker}: 指标保存/来源校验失败：{exc}') from exc
 
 
+_VALIDATION_CACHE = {}
+_VALIDATION_CACHE_MAX = 512
+
+
 def validate_indicators(ticker, data_dir=None, expected_asof=None):
     """验证现有指标及其来源；元数据缺失绝不视为成功。"""
     data_dir, source_path, output = _paths(ticker, data_dir)
+    meta_path = provenance_path(ticker, data_dir)
     try:
-        with open(provenance_path(ticker, data_dir), encoding='utf-8') as fh:
+        calc_ver = calculator_version()
+        source_sha, output_sha = file_sha256(source_path), file_sha256(output)
+        meta_sha = file_sha256(meta_path)
+        cache_key = (ticker, os.path.abspath(data_dir), source_sha, output_sha, meta_sha, calc_ver)
+        cached = _VALIDATION_CACHE.get(cache_key)
+        if cached is not None:
+            asof = cached.get('data_asof')
+            if expected_asof is not None and asof != pd.Timestamp(str(expected_asof)).strftime('%Y%m%d'):
+                raise IndicatorProvenanceError(f'行情日期过期：期望 {expected_asof}，实际 {asof}')
+            if file_sha256(source_path) != source_sha or file_sha256(output) != output_sha:
+                _VALIDATION_CACHE.pop(cache_key, None)
+                raise IndicatorProvenanceError('校验期间输入文件改变，请重试')
+            return dict(cached)
+
+        with open(meta_path, encoding='utf-8') as fh:
             meta = json.load(fh)
         if not isinstance(meta, dict) or meta.get('schema') != SCHEMA:
             raise IndicatorProvenanceError('指标缺少有效的来源元数据，请重算')
         if meta.get('ticker') != ticker or meta.get('kind') != 'indicators' or meta.get('valid') is not True:
             raise IndicatorProvenanceError('指标元数据身份异常')
-        if meta.get('calculator_version') != calculator_version():
+        if meta.get('calculator_version') != calc_ver:
             raise IndicatorProvenanceError('指标计算实现版本已变，请重算')
-        source_sha, output_sha = file_sha256(source_path), file_sha256(output)
         if meta.get('source_sha256') != source_sha:
             raise IndicatorProvenanceError('源行情内容已变化，即使截止日相同也必须重算指标')
         if meta.get('indicators_sha256') != output_sha:
@@ -113,10 +131,13 @@ def validate_indicators(ticker, data_dir=None, expected_asof=None):
         asof = data_asof_from_frame(indicators)
         if meta.get('data_asof') != asof or meta.get('rows') != len(indicators):
             raise IndicatorProvenanceError('指标日期/行数元数据不一致')
-        if expected_asof is not None and asof != pd.Timestamp(str(expected_asof)).strftime('%Y%m%d'):
-            raise IndicatorProvenanceError(f'行情日期过期：期望 {expected_asof}，实际 {asof}')
         if file_sha256(source_path) != source_sha or file_sha256(output) != output_sha:
             raise IndicatorProvenanceError('校验期间输入文件改变，请重试')
+        if len(_VALIDATION_CACHE) >= _VALIDATION_CACHE_MAX:
+            _VALIDATION_CACHE.clear()
+        _VALIDATION_CACHE[cache_key] = dict(meta)
+        if expected_asof is not None and asof != pd.Timestamp(str(expected_asof)).strftime('%Y%m%d'):
+            raise IndicatorProvenanceError(f'行情日期过期：期望 {expected_asof}，实际 {asof}')
         return meta
     except (OSError, ValueError, TypeError, KeyError) as exc:
         raise IndicatorProvenanceError(f'{ticker}: 指标来源无效：{exc}') from exc

@@ -76,34 +76,17 @@ class SectorAnalyzer:
         Returns:
             str: AI 分析内容
         """
-        try:
-            import ollama
-
-            model = AI_CONFIG.get('model', 'qwen3.6:35b')
-            temperature = AI_CONFIG.get('temperature', 0.3)
-            max_tokens = AI_CONFIG.get('max_tokens', 8192)
-
-            from user_settings import describe_ai_backend
-            print(f"  正在请求 {describe_ai_backend(AI_CONFIG)}...")
-            client = ollama.Client(host=AI_CONFIG.get('base_url', 'http://localhost:11434'))
-
-            response = client.chat(
-                model=model,
-                messages=[
-                    {"role": "system", "content": "你是一位专业的金融分析师，擅长板块/指数的技术分析和趋势判断。请基于提供的技术指标数据，给出专业、客观的分析。"},
-                    {"role": "user", "content": prompt}
-                ],
-                options={
-                    "temperature": temperature,
-                    "num_predict": max_tokens
-                }
-            )
-
-            return response['message']['content']
-        except Exception as e:
-            from user_settings import describe_ai_backend, format_ai_error_hint
-            print(f"  调用 {describe_ai_backend(AI_CONFIG)} 时出错: {str(e)}")
-            return f"⚠️ {format_ai_error_hint(AI_CONFIG, e)}"
+        from llm_client import safe_get_ai_analysis
+        return safe_get_ai_analysis(
+            prompt,
+            ai_config=AI_CONFIG,
+            system_prompt="你是一位专业的金融分析师，擅长板块/指数的技术分析和趋势判断。请基于提供的技术指标数据，给出专业、客观的分析。",
+            model=AI_CONFIG.get('model', 'qwen3.6:35b'),
+            temperature=AI_CONFIG.get('temperature', 0.3),
+            num_predict=AI_CONFIG.get('max_tokens', 8192),
+            log_prefix="  ",
+            error_prefix="⚠️ ",
+        )
 
     def build_single_sector_prompt(self, sector_name, sector_code, sector_type_cn,
                                     perf_summary, trend, latest_indicators, comparison):

@@ -1,17 +1,20 @@
 # utils.py
 # 通用工具函数，包含技术指标计算等
 
+import logging
 import pandas as pd
 import numpy as np
+
+_logger = logging.getLogger(__name__)
 
 # 尝试导入TA-Lib，如果失败则使用自己实现的计算方法
 talib_available = False
 try:
     import talib
     talib_available = True
-    print("TA-Lib导入成功，将使用TA-Lib计算技术指标")
+    _logger.debug("TA-Lib导入成功，将使用TA-Lib计算技术指标")
 except ImportError:
-    print("TA-Lib导入失败，将使用自己实现的方法计算技术指标")
+    _logger.debug("TA-Lib导入失败，将使用自己实现的方法计算技术指标")
 
 def calculate_technical_indicators(data_df):
     """计算技术指标"""
@@ -78,26 +81,11 @@ def calculate_technical_indicators(data_df):
         data_df['WR'] = talib.WILLR(high, low, close, timeperiod=14)
         data_df['WR_6'] = talib.WILLR(high, low, close, timeperiod=6)
         
-        # 计算乖离率（BIAS）
-        data_df['BIAS5'] = (data_df['close'] - data_df['MA5']) / data_df['MA5'] * 100
-        data_df['BIAS10'] = (data_df['close'] - data_df['MA10']) / data_df['MA10'] * 100
-        data_df['BIAS20'] = (data_df['close'] - data_df['MA20']) / data_df['MA20'] * 100
-        
-        # 计算DMA指标
-        data_df['DMA'] = data_df['MA10'] - data_df['MA50']
-        
         # 计算TRIX指标
         data_df['TRIX'] = talib.TRIX(close, timeperiod=12)
         
         # 计算VR指标
         data_df['VR'] = talib.VAR(data_df['volume'], timeperiod=28)
-        
-        # 计算PSY指标
-        def calculate_psy(close, period=12):
-            change = close.diff()
-            positive_days = (change > 0).rolling(window=period).sum()
-            return positive_days / period * 100
-        data_df['PSY'] = calculate_psy(close)
         
         # 计算MTM指标
         data_df['MTM'] = talib.MOM(close, timeperiod=12)
@@ -108,26 +96,11 @@ def calculate_technical_indicators(data_df):
         # 计算ADX指标
         data_df['ADX'] = talib.ADX(high, low, close, timeperiod=14)
         
-        # 计算MACD histogram的变化率
-        data_df['MACD_hist_change'] = data_df['MACD_hist'].diff()
-        
         # 计算价格动量
         data_df['Momentum'] = talib.MOM(close, timeperiod=10)
         
-        # 计算价格与各均线的关系
-        data_df['Price_MA5_Ratio'] = data_df['close'] / data_df['MA5']
-        data_df['Price_MA20_Ratio'] = data_df['close'] / data_df['MA20']
-        data_df['Price_MA60_Ratio'] = data_df['close'] / data_df['MA60']
-        
-        # 计算成交量与各均量的关系
-        data_df['Volume_VOL5_Ratio'] = data_df['volume'] / data_df['VOL5']
-        data_df['Volume_VOL20_Ratio'] = data_df['volume'] / data_df['VOL20']
-        
         # 计算MFI指标
         data_df['MFI'] = talib.MFI(high, low, close, data_df['volume'], timeperiod=14)
-        
-        # 计算BB_pctB指标
-        data_df['BB_pctB'] = (close - data_df['BB_lower']) / (data_df['BB_upper'] - data_df['BB_lower'])
     else:
         # 使用自己实现的方法计算技术指标
         # 计算MA指标
@@ -215,14 +188,6 @@ def calculate_technical_indicators(data_df):
         high_list_6 = data_df['high'].rolling(window=6).max()
         data_df['WR_6'] = (high_list_6 - data_df['close']) / (high_list_6 - low_list_6) * 100
         
-        # 计算乖离率（BIAS）
-        data_df['BIAS5'] = (data_df['close'] - data_df['MA5']) / data_df['MA5'] * 100
-        data_df['BIAS10'] = (data_df['close'] - data_df['MA10']) / data_df['MA10'] * 100
-        data_df['BIAS20'] = (data_df['close'] - data_df['MA20']) / data_df['MA20'] * 100
-        
-        # 计算DMA指标
-        data_df['DMA'] = data_df['MA10'] - data_df['MA50']
-        
         # 计算TRIX指标
         def calculate_trix(close, period=12):
             ema1 = close.ewm(span=period, adjust=False).mean()
@@ -231,13 +196,6 @@ def calculate_technical_indicators(data_df):
             trix = (ema3 - ema3.shift(1)) / ema3.shift(1) * 100
             return trix
         data_df['TRIX'] = calculate_trix(data_df['close'])
-        
-        # 计算PSY指标
-        def calculate_psy(close, period=12):
-            change = close.diff()
-            positive_days = (change > 0).rolling(window=period).sum()
-            return positive_days / period * 100
-        data_df['PSY'] = calculate_psy(data_df['close'])
         
         # 计算MTM指标
         data_df['MTM'] = data_df['close'] - data_df['close'].shift(12)
@@ -254,9 +212,9 @@ def calculate_technical_indicators(data_df):
             up_move = high - high.shift()
             down_move = low.shift() - low
             
-            # 计算+DM和-DM
-            plus_dm = np.where((up_move > down_move) & (up_move > 0), up_move, 0)
-            minus_dm = np.where((down_move > up_move) & (down_move > 0), down_move, 0)
+            # 计算+DM和-DM（包裹为 Series 以支持后续 rolling）
+            plus_dm = pd.Series(np.where((up_move > down_move) & (up_move > 0), up_move, 0), index=high.index)
+            minus_dm = pd.Series(np.where((down_move > up_move) & (down_move > 0), down_move, 0), index=high.index)
             
             # 计算ATR
             atr = tr.rolling(window=period).mean()
@@ -273,20 +231,8 @@ def calculate_technical_indicators(data_df):
             return adx
         data_df['ADX'] = calculate_adx(data_df['high'], data_df['low'], data_df['close'])
         
-        # 计算MACD histogram的变化率
-        data_df['MACD_hist_change'] = data_df['MACD_hist'].diff()
-        
         # 计算价格动量
         data_df['Momentum'] = data_df['close'] - data_df['close'].shift(10)
-        
-        # 计算价格与各均线的关系
-        data_df['Price_MA5_Ratio'] = data_df['close'] / data_df['MA5']
-        data_df['Price_MA20_Ratio'] = data_df['close'] / data_df['MA20']
-        data_df['Price_MA60_Ratio'] = data_df['close'] / data_df['MA60']
-        
-        # 计算成交量与各均量的关系
-        data_df['Volume_VOL5_Ratio'] = data_df['volume'] / data_df['VOL5']
-        data_df['Volume_VOL20_Ratio'] = data_df['volume'] / data_df['VOL20']
         
         # 计算MFI指标
         def calculate_mfi(high, low, close, volume, period=14):
@@ -306,10 +252,27 @@ def calculate_technical_indicators(data_df):
             mfi = 100 - (100 / (1 + (positive_mf_14 / negative_mf_14)))
             return mfi
         data_df['MFI'] = calculate_mfi(data_df['high'], data_df['low'], data_df['close'], data_df['volume'])
-        
-        # 计算BB_pctB指标
-        data_df['BB_pctB'] = (data_df['close'] - data_df['BB_lower']) / (data_df['BB_upper'] - data_df['BB_lower'])
     
+    # 无论是否使用 TA-Lib 均相同的衍生列
+    data_df['BIAS5'] = (data_df['close'] - data_df['MA5']) / data_df['MA5'] * 100
+    data_df['BIAS10'] = (data_df['close'] - data_df['MA10']) / data_df['MA10'] * 100
+    data_df['BIAS20'] = (data_df['close'] - data_df['MA20']) / data_df['MA20'] * 100
+    data_df['DMA'] = data_df['MA10'] - data_df['MA50']
+
+    def _calculate_psy(close_series, period=12):
+        change = close_series.diff()
+        positive_days = (change > 0).rolling(window=period).sum()
+        return positive_days / period * 100
+    data_df['PSY'] = _calculate_psy(data_df['close'])
+
+    data_df['MACD_hist_change'] = data_df['MACD_hist'].diff()
+    data_df['Price_MA5_Ratio'] = data_df['close'] / data_df['MA5']
+    data_df['Price_MA20_Ratio'] = data_df['close'] / data_df['MA20']
+    data_df['Price_MA60_Ratio'] = data_df['close'] / data_df['MA60']
+    data_df['Volume_VOL5_Ratio'] = data_df['volume'] / data_df['VOL5']
+    data_df['Volume_VOL20_Ratio'] = data_df['volume'] / data_df['VOL20']
+    data_df['BB_pctB'] = (data_df['close'] - data_df['BB_lower']) / (data_df['BB_upper'] - data_df['BB_lower'])
+
     # 计算VWAP指标（无论是否使用TA-Lib都计算）
     data_df['VWAP'] = (data_df['close'] * data_df['volume']).cumsum() / data_df['volume'].cumsum()
     

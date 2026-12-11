@@ -59,14 +59,23 @@ class DegradedEvidenceTest(unittest.TestCase):
             common.run_analysis_task('offline', '000001', 'init')
         steps = execute.call_args.args[2]
         gate = next(i for i, step in enumerate(steps) if 'check_data_updates.py --mode all' in step[1])
+        self.assertIn('--ensure-companions', steps[gate][1])
         for i, step in enumerate(steps):
-            if any(name in step[1] for name in ('org_hold_collector.py', 'shareholders_collector.py', 'eastmoney_fetcher.py', 'financial_indicators_collector.py')):
+            if any(name in step[1] for name in ('eastmoney_fetcher.py', 'shenwan_industry_collector.py')):
                 self.assertLess(i, gate)
-            if step[0].startswith(('[计算]', '[分析]', '[摘要]', '[决策]')):
+                self.assertFalse(common._normalize_step(step)[2])
+            if step[0].startswith(('[计算]', '[分析]', '[摘要]', '[决策]', '[综合]')):
                 self.assertGreater(i, gate)
-        for name in ('低频数据', '财务指标', '东方财富财务', '计算财务指标', '前十大股东', '股东户数'):
-            step = next(step for step in steps if step[0] == '[采集] ' + name)
-            self.assertFalse(common._normalize_step(step)[2])
+        # 已由 check_data_updates --mode all 托管的单体采集脚本不再在主步列表中无条件双跑
+        for managed in ('org_hold_collector.py', 'shareholders_collector.py',
+                        'financial_indicators_collector.py', 'stock_company_info_collector.py',
+                        'north_holdings.py', 'em_financial_collector.py'):
+            self.assertFalse(any(managed in step[1] for step in steps), f'不应重复调用 {managed}')
+        calc_fin = next(step for step in steps if 'calculate_financial_indicators.py' in step[1])
+        self.assertFalse(common._normalize_step(calc_fin)[2])
+        for periodic_key in cdu.PERIODIC_DATA_FILES:
+            self.assertFalse(cdu.DEFAULT_FRESHNESS_RULES[periodic_key].get('critical', True))
+        self.assertFalse(cdu.DEFAULT_FRESHNESS_RULES['shareholder_num'].get('critical', True))
         self.assertEqual(cdu.PERIODIC_DATA_FILES['institutional'][0], '{ticker}_institutional_holdings.csv')
         self.assertEqual(cdu.PERIODIC_DATA_FILES['shareholder'][0], '{ticker}_historical_shareholders.csv')
 

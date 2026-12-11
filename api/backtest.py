@@ -141,8 +141,8 @@ def get_company_name(ticker, allow_remote=True):
             pass
     return ticker
 
-def _run_command_stream(command, cwd, messages, prefix='', max_line_len=150, on_line=None):
-    """执行子命令并逐行回传输出，返回真实退出码（启动异常返回 -1）。
+def _run_command_stream(command, cwd, messages, prefix='', max_line_len=150, on_line=None, timeout_seconds=900):
+    """执行子命令并逐行回传输出，返回真实退出码（启动异常返回 -1，超时返回 124）。
 
     逐行读取只是为了前端能看到实时日志；退出码由调用方检查，
     非 0 一律按失败处理，不能降级成「警告」。
@@ -153,6 +153,7 @@ def _run_command_stream(command, cwd, messages, prefix='', max_line_len=150, on_
             env = _ap.subprocess_env()
             run_cwd = _ap.get_user_data_dir() if _ap.is_packaged_mode() else cwd
         except Exception:
+            _ap = None
             env = os.environ.copy()
             env['FLOE_SUBPROCESS'] = '1'
             run_cwd = cwd
@@ -161,6 +162,8 @@ def _run_command_stream(command, cwd, messages, prefix='', max_line_len=150, on_
         popen_extra = {}
         if os.name == 'nt':
             popen_extra['creationflags'] = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+        else:
+            popen_extra['start_new_session'] = True
         process = subprocess.Popen(
             command,
             shell=True,
@@ -172,21 +175,58 @@ def _run_command_stream(command, cwd, messages, prefix='', max_line_len=150, on_
             bufsize=0,
             **popen_extra,
         )
-        while True:
-            raw_line = process.stdout.readline()
-            if not raw_line:
-                break
+
+        def _decode_raw(raw_line):
             if isinstance(raw_line, str):
-                line = raw_line
-            else:
+                return raw_line
+            if _ap is not None and hasattr(_ap, 'decode_subprocess_bytes'):
+                return _ap.decode_subprocess_bytes(raw_line)
+            try:
+                return raw_line.decode('utf-8')
+            except UnicodeDecodeError:
+                return raw_line.decode('gb18030', errors='replace')
+
+        out_queue = queue.Queue()
+        reader_done = threading.Event()
+
+        def _reader():
+            try:
+                while True:
+                    raw_line = process.stdout.readline()
+                    if not raw_line:
+                        break
+                    out_queue.put(_decode_raw(raw_line))
+            except Exception:
+                pass
+            finally:
+                reader_done.set()
+
+        reader_thread = threading.Thread(target=_reader, name='bt-stream-reader', daemon=True)
+        reader_thread.start()
+
+        deadline = time.monotonic() + float(timeout_seconds)
+        poll_fn = getattr(process, 'poll', None)
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                if _ap is not None and hasattr(_ap, 'terminate_process_tree'):
+                    _ap.terminate_process_tree(process)
                 try:
-                    import app_paths as _ap_dec
-                    line = _ap_dec.decode_subprocess_bytes(raw_line)
+                    if process.stdout:
+                        process.stdout.close()
                 except Exception:
-                    try:
-                        line = raw_line.decode('utf-8')
-                    except UnicodeDecodeError:
-                        line = raw_line.decode('gb18030', errors='replace')
+                    pass
+                messages.append(f'{prefix}执行超时（超过 {int(timeout_seconds)} 秒），已终止进程')
+                return 124
+
+            try:
+                line = out_queue.get(timeout=min(0.1, remaining))
+            except queue.Empty:
+                exited = (poll_fn() is not None) if callable(poll_fn) else reader_done.is_set()
+                if exited and reader_done.is_set() and out_queue.empty():
+                    break
+                continue
+
             if line.strip():
                 status = parse_data_status(line)
                 if status:
@@ -194,7 +234,13 @@ def _run_command_stream(command, cwd, messages, prefix='', max_line_len=150, on_
                 messages.append(f'{prefix}{line.strip()[:max_line_len]}')
                 if on_line:
                     on_line(line)
+
         returncode = process.wait()
+        try:
+            if process.stdout:
+                process.stdout.close()
+        except Exception:
+            pass
         return returncode or (1 if data_failures else 0)
     except Exception as e:
         messages.append(f'{prefix}执行异常: {e}')
@@ -337,18 +383,22 @@ def run_backtest_task(task_id, skip_data_update=False, use_simplified=False):
         except Exception:
             backtest_cmd = f'{shlex.quote(sys.executable)} backtest_all_stocks.py {mode_flag}'
         progress = backtest_start_progress
+        last_push_ts = 0.0
 
         def _on_backtest_line(line):
-            nonlocal progress
+            nonlocal progress, last_push_ts
             if '分析' in line:
                 progress = min(95, progress + 2)
             elif '保存' in line:
                 progress = min(95, progress + 1)
-            backtest_task_status[task_id] = {
-                'status': 'running',
-                'progress': progress,
-                'messages': messages.copy()
-            }
+            now = time.monotonic()
+            if now - last_push_ts >= 0.2:
+                last_push_ts = now
+                backtest_task_status[task_id] = {
+                    'status': 'running',
+                    'progress': progress,
+                    'messages': messages.copy()
+                }
 
         returncode = _run_command_stream(
             backtest_cmd, project_root, messages,
@@ -465,17 +515,25 @@ def get_backtest_task_status(task_id):
     })
     return jsonify(status)
 
-def _validated_chart(chart_path, mode, asof, stocks):
-    import backtest_all_stocks as reports
-    match = re.fullmatch(r'([0-9]{6}\.[A-Z]{2})/([0-9]{6}\.[A-Z]{2})_backtest_'
-                         + re.escape(mode) + r'_([0-9]{8})\.png', chart_path)
+def _resolve_safe_chart_path(chart_path, stocks, allowed_modes=VALID_BACKTEST_MODES):
+    """统一校验回测图表路径格式、策略前缀、目标股归属与 DATA_DIR 边界。"""
+    mode_pat = '|'.join(re.escape(m) for m in allowed_modes)
+    match = re.fullmatch(
+        r'([0-9]{6}\.[A-Z]{2})/([0-9]{6}\.[A-Z]{2})_backtest_(' + mode_pat + r')_([0-9]{8})\.png',
+        chart_path,
+    )
     if not match or match.group(1) != match.group(2) or match.group(1) not in stocks:
         raise ValueError('图表路径或策略身份无效')
-    ticker = match.group(1)
     full_path = os.path.realpath(os.path.join(DATA_DIR, chart_path))
     root = os.path.realpath(DATA_DIR)
     if os.path.commonpath([root, full_path]) != root:
         raise ValueError('图表路径越界')
+    return match.group(1), full_path
+
+
+def _validated_chart(chart_path, mode, asof, stocks):
+    import backtest_all_stocks as reports
+    ticker, full_path = _resolve_safe_chart_path(chart_path, stocks, allowed_modes=(mode,))
     reports.validate_report_file(full_path, 'chart', mode, asof, [ticker])
     return full_path
 
@@ -651,14 +709,7 @@ def add_company_names_to_report(content):
 
 def _safe_chart_path(chart_path, stocks):
     """只做安全与存在性检查；身份校验失败时用它兜底展示。"""
-    match = re.fullmatch(r'([0-9]{6}\.[A-Z]{2})/([0-9]{6}\.[A-Z]{2})_backtest_'
-                         r'(full|simple)_([0-9]{8})\.png', chart_path)
-    if not match or match.group(1) != match.group(2) or match.group(1) not in stocks:
-        raise ValueError('图表路径或策略身份无效')
-    full_path = os.path.realpath(os.path.join(DATA_DIR, chart_path))
-    root = os.path.realpath(DATA_DIR)
-    if os.path.commonpath([root, full_path]) != root:
-        raise ValueError('图表路径越界')
+    _, full_path = _resolve_safe_chart_path(chart_path, stocks, allowed_modes=VALID_BACKTEST_MODES)
     if not os.path.isfile(full_path):
         raise ValueError('图表文件不存在')
     return full_path
@@ -697,6 +748,7 @@ def get_backtest_results():
         path, _info = _current_report('backtest_results', '.csv', 'batch_summary',
                                       _requested_mode())
         df = pd.read_csv(path)
+        df = df.astype(object).where(pd.notna(df), None)
         records = df.to_dict('records')
         try:
             import stock_name_store
@@ -774,8 +826,6 @@ def _collect_local_selected_entries(selection_dir=None):
 
 def _simulate_from_first_selected(ticker, first_date8, mode, first_entry_price=0.0, preloaded_name=''):
     """从本设备首次入选「可入场」当天起计算该股在指定策略下的累计回测绩效。"""
-    import contextlib
-    import io as _io
     import numpy as np
     import trend_following_backtest as tfb
 
@@ -792,54 +842,47 @@ def _simulate_from_first_selected(ticker, first_date8, mode, first_entry_price=0
 
     first_iso = f'{first_date8[:4]}-{first_date8[4:6]}-{first_date8[6:8]}'
 
-    with contextlib.redirect_stdout(_io.StringIO()):
-        strategy = tfb.TrendFollowingStrategy(ticker, mode=mode)
-        loaded = False
-        old_tfb_dir = tfb.DATA_DIR
-        try:
-            tfb.DATA_DIR = DATA_DIR
-            loaded = strategy.load_data()
-        finally:
-            tfb.DATA_DIR = old_tfb_dir
+    strategy = tfb.TrendFollowingStrategy(ticker, mode=mode, data_dir=DATA_DIR)
+    loaded = strategy.load_data()
 
-        if not loaded:
-            qfq_path = os.path.join(DATA_DIR, ticker, f'{ticker}_qfq.csv')
-            if os.path.isfile(qfq_path):
-                try:
-                    from utils import calculate_technical_indicators
-                    raw_df = pd.read_csv(qfq_path)
-                    raw_df['date'] = pd.to_datetime(raw_df['date'])
-                    raw_df = raw_df.sort_values('date').reset_index(drop=True)
-                    ind_df = calculate_technical_indicators(raw_df)
-                    strategy.data = ind_df
-                    strategy._calculate_base_indicators()
-                    loaded = True
-                except Exception:
-                    loaded = False
+    if not loaded:
+        qfq_path = os.path.join(DATA_DIR, ticker, f'{ticker}_qfq.csv')
+        if os.path.isfile(qfq_path):
+            try:
+                from utils import calculate_technical_indicators
+                raw_df = pd.read_csv(qfq_path)
+                raw_df['date'] = pd.to_datetime(raw_df['date'])
+                raw_df = raw_df.sort_values('date').reset_index(drop=True)
+                ind_df = calculate_technical_indicators(raw_df)
+                strategy.data = ind_df
+                strategy._calculate_base_indicators()
+                loaded = True
+            except Exception:
+                loaded = False
 
-        if not loaded or strategy.data is None or strategy.data.empty:
-            return {
-                'ticker': ticker,
-                'company_name': company_name if company_name != ticker else '',
-                'first_selected_date': first_iso,
-                'first_entry_price': round(first_entry_price, 2) if first_entry_price else None,
-                'has_data': False,
-                'total_return': None,
-                'win_rate': None,
-                'total_trades': 0,
-                'avg_profit': None,
-                'holding': None,
-                'data_asof': '待拉取行情',
-            }
+    if not loaded or strategy.data is None or strategy.data.empty:
+        return {
+            'ticker': ticker,
+            'company_name': company_name if company_name != ticker else '',
+            'first_selected_date': first_iso,
+            'first_entry_price': round(first_entry_price, 2) if first_entry_price else None,
+            'has_data': False,
+            'total_return': None,
+            'win_rate': None,
+            'total_trades': 0,
+            'avg_profit': None,
+            'holding': None,
+            'data_asof': '待拉取行情',
+        }
 
-        orig_gen = strategy._generate_signals
+    orig_gen = strategy._generate_signals
 
-        def _gen_since_selected():
-            orig_gen()
-            strategy.data.loc[strategy.data['date'] < pd.Timestamp(first_iso), 'trend_confirmed'] = 0
+    def _gen_since_selected():
+        orig_gen()
+        strategy.data.loc[strategy.data['date'] < pd.Timestamp(first_iso), 'trend_confirmed'] = 0
 
-        strategy._generate_signals = _gen_since_selected
-        trades = strategy.run_backtest(initial_capital=1000000.0, position_ratio=1.0) or []
+    strategy._generate_signals = _gen_since_selected
+    trades = strategy.run_backtest(initial_capital=1000000.0, position_ratio=1.0) or []
 
     data_asof = strategy.data['date'].iloc[-1].strftime('%Y-%m-%d')
     if not trades:

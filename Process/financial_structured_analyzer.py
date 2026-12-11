@@ -18,30 +18,25 @@ from datetime import datetime
 from typing import Dict, Optional, Any, List
 
 # 添加父目录到路径
-import os
-import sys
 project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, project_root)
+if project_root not in sys.path:
+    sys.path.insert(0, project_root)
+
+from Process.base_analyzer import BaseStructuredAnalyzer, load_project_config
 
 # 加载申万阈值配置
 from shenwan_config import get_shenwan_thresholds, ShenwanIndustryThresholds
 
-# 加载项目配置（使用别名避免与config包冲突）
-import importlib.util
-config_spec = importlib.util.spec_from_file_location("project_config", 
-    os.path.join(project_root, 'config.py'))
-project_config = importlib.util.module_from_spec(config_spec)
-config_spec.loader.exec_module(project_config)
+project_config = load_project_config()
 DATA_DIR = project_config.DATA_DIR
 AI_CONFIG = project_config.AI_CONFIG
 
 
-class FinancialStructuredAnalyzer:
+class FinancialStructuredAnalyzer(BaseStructuredAnalyzer):
     """财务数据加载与结构化摘要生成器"""
 
     def __init__(self, ticker: str):
-        self.ticker = ticker
-        self.stock_dir = os.path.join(DATA_DIR, ticker)
+        super().__init__(ticker, data_dir=DATA_DIR, init_shenwan=True)
         self.data = {
             'dupont': None,
             'growth': None,
@@ -55,12 +50,9 @@ class FinancialStructuredAnalyzer:
             'qfq': None,
             'valuation': None
         }
-        self.company_name = None
         self.calculated_metrics = {}
         self.anomalies = []
         self.risk_tags = []
-        self.shenwan_manager = get_shenwan_thresholds()
-        self.industry_thresholds = None
 
     # ---------- 数据加载 ----------
     def load_all_data(self) -> bool:
@@ -151,30 +143,8 @@ class FinancialStructuredAnalyzer:
             self.industry_thresholds = self.shenwan_manager._get_default_thresholds()
             print(f"  未找到申万行业数据，使用默认阈值")
 
-    def _load_json(self, key: str, filename: str, sub_key: Optional[str] = None):
-        filepath = os.path.join(self.stock_dir, filename)
-        if os.path.exists(filepath):
-            try:
-                with open(filepath, 'r', encoding='utf-8') as f:
-                    content = json.load(f)
-                self.data[key] = content if sub_key is None else content.get(sub_key, {})
-                print(f"  加载 {filename} 成功")
-            except Exception as e:
-                print(f"  加载 {filename} 失败: {e}")
-        else:
-            print(f"  文件不存在: {filename}")
-
     def _load_csv(self, key: str, filename: str):
-        filepath = os.path.join(self.stock_dir, filename)
-        if os.path.exists(filepath):
-            try:
-                df = pd.read_csv(filepath)
-                self.data[key] = df
-                print(f"  加载 {filename} 成功，{len(df)} 行")
-            except Exception as e:
-                print(f"  加载 {filename} 失败: {e}")
-        else:
-            print(f"  文件不存在: {filename}")
+        super()._load_csv(key, filename, unit_label="行")
 
     def _extract_company_name(self):
         """从多个来源提取公司名称"""
@@ -1552,12 +1522,9 @@ class FinancialStructuredAnalyzer:
     # ---------- 保存结果 ----------
     def save_summary(self, summary: Dict) -> str:
         """保存摘要JSON文件"""
-        os.makedirs(self.stock_dir, exist_ok=True)
         filename = f"{self.ticker}_financial_summary.json"
         filepath = os.path.join(self.stock_dir, filename)
-
-        with open(filepath, 'w', encoding='utf-8') as f:
-            json.dump(summary, f, ensure_ascii=False, indent=2)
+        self._atomic_write_json(filepath, summary)
         print(f"  结构化摘要已保存至 {filepath}")
         return filepath
 

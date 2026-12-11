@@ -128,7 +128,7 @@ def fetch_with_source(
         source_name = str(entry["name"])
         cap_key = f"{capability}:{source_name}"
         fn = entry["fn"]
-        if breaker.is_open(source_name) or breaker.is_open(cap_key):
+        if breaker.is_open(cap_key):
             errors[source_name] = "熔断冷却中（跳过）"
             continue
 

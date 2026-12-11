@@ -124,13 +124,11 @@ def save_margin_data(ticker, data, date_str, existing_dates=None):
     return False
 
 def batch_collect_margin_data(start_date=None, end_date=None, tickers=None):
-    """批量/单只获取融资融券数据。
+    """批量/单只获取融资融券数据（自动日期范围+查重处理）。
 
     tickers 为 None 时按 data 目录里所有股票处理；给出列表时只处理这些股票
     （check_data_updates.py 的日更调用依赖 --ticker 单只模式）。
     """
-
-    """批量获取所有股票的融资融券数据（自动日期范围+查重处理）"""
     summary = {'days_ok': 0, 'days_failed': 0, 'added': 0, 'not_applicable': []}
     stocks = list(tickers) if tickers else get_all_stocks()
     if not stocks:
@@ -227,7 +225,7 @@ def batch_collect_margin_data(start_date=None, end_date=None, tickers=None):
                 df_clean = df_margin.copy()
                 df_clean['date'] = df_clean['date'].astype(str).str.replace('-', '').str[:8]
                 existing = stock_existing_dates[ticker]
-                new_rows = df_clean[~df_clean['date'].isin(existing)]
+                new_rows = df_clean[~df_clean['date'].isin(existing)].copy()
                 if not new_rows.empty:
                     stock_dir = os.path.join(DATA_DIR, ticker)
                     os.makedirs(stock_dir, exist_ok=True)
@@ -287,7 +285,7 @@ def batch_collect_margin_data(start_date=None, end_date=None, tickers=None):
                 continue
             
             code = ticker.split('.')[0]
-            market = 'sh' if ticker.endswith('.SH') else 'sz'
+            market = 'bj' if ticker.endswith('.BJ') else ('sh' if ticker.endswith('.SH') else 'sz')
             
             if market == 'sh':
                 stock_data = sh_margin[sh_margin['标的证券代码'] == code]

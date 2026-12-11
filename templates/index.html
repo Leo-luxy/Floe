@@ -1,12 +1,12 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="light">
+<html lang="zh-CN" data-theme="light" data-app-version="{{ app_version | default('2.4.0') }}">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Floe · 适合中国宝宝体质的 A 股选股软件</title>
-    <link id="page-favicon" rel="icon" type="image/png" href="/static/icons/favicon_bull.png?v=2.0.3">
+    <link id="page-favicon" rel="icon" type="image/png" href="/static/icons/favicon_bull.png?v={{ app_version | default('2.4.0') }}">
     <link href="/static/vendor/bootstrap.min.css" rel="stylesheet">
-    <link href="/static/css/workbench.css?v=2.1.0" rel="stylesheet">
+    <link href="/static/css/workbench.css?v={{ app_version | default('2.4.0') }}" rel="stylesheet">
     <script>
         // 首屏渲染前同步深浅色主题，消除闪烁
         (function () {
@@ -20,14 +20,14 @@
     </script>
     <script src="/static/vendor/bootstrap.bundle.min.js"></script>
     <script src="/static/vendor/marked.min.js"></script>
-    <script src="/static/js/i18n.js?v=2.1.0"></script>
+    <script src="/static/js/i18n.js?v={{ app_version | default('2.4.0') }}"></script>
 </head>
 <body>
 <div class="app-shell">
     <!-- ==================== 左侧固定导航栏 ==================== -->
     <aside class="app-sidebar" id="app-sidebar">
         <div class="sidebar-brand">
-            <img id="sidebar-brand-icon" src="/static/icons/floe_icon_bull.png?v=2.0.3" alt="Floe" style="width:38px;height:38px;border-radius:9px;box-shadow:0 2px 8px rgba(0,0,0,0.35);flex-shrink:0;">
+            <img id="sidebar-brand-icon" src="/static/icons/floe_icon_bull.png?v={{ app_version | default('2.4.0') }}" alt="Floe" style="width:38px;height:38px;border-radius:9px;box-shadow:0 2px 8px rgba(0,0,0,0.35);flex-shrink:0;">
             <div class="brand-meta">
                 <div class="brand-title" data-no-i18n="1">Floe</div>
                 <div class="brand-sub" style="line-height:1.3;">适合中国宝宝体质的 A 股选股软件</div>
@@ -121,6 +121,13 @@
                     <span class="pulse-dot"></span>
                     <span id="global-task-text">任务运行中...</span>
                 </div>
+
+                <!-- 发现新版本胶囊（静默检测到新版本时亮起，点击打开更新弹窗） -->
+                <button type="button" class="update-alert-pill" id="topbar-update-pill" style="display:none;"
+                        onclick="openCachedOrCheckUpdateModal()" title="查看新版本更新内容与一键更新">
+                    <span>🚀</span>
+                    <span id="topbar-update-pill-text" data-no-i18n="1">新版本</span>
+                </button>
 
                 <!-- 关于我们（显示当前版本号、查看更新内容与联系邮箱） -->
                 <button class="theme-toggle-btn" id="about-us-btn" onclick="openAboutModal()" title="关于 Floe · 查看版本与更新内容">
@@ -887,13 +894,13 @@
                                         <button type="button" id="btn-icon-bull" onclick="setWorkbenchIconVariant('bull')"
                                                 class="btn-wb-secondary d-flex align-items-center gap-2 px-3 py-2"
                                                 style="border-width:2px;">
-                                            <img src="/static/icons/floe_icon_bull.png?v=2.0.3" alt="Bull" style="width:34px;height:34px;border-radius:8px;">
+                                            <img src="/static/icons/floe_icon_bull.png?v={{ app_version | default('2.4.0') }}" alt="Bull" style="width:34px;height:34px;border-radius:8px;">
                                             <span class="fw-semibold">📈 红涨瞭望款</span>
                                         </button>
                                         <button type="button" id="btn-icon-bear" onclick="setWorkbenchIconVariant('bear')"
                                                 class="btn-wb-secondary d-flex align-items-center gap-2 px-3 py-2"
                                                 style="border-width:2px;">
-                                            <img src="/static/icons/floe_icon_bear.png?v=2.0.3" alt="Bear" style="width:34px;height:34px;border-radius:8px;">
+                                            <img src="/static/icons/floe_icon_bear.png?v={{ app_version | default('2.4.0') }}" alt="Bear" style="width:34px;height:34px;border-radius:8px;">
                                             <span class="fw-semibold">📉 绿跌闭眼款</span>
                                         </button>
                                     </div>
@@ -915,10 +922,20 @@
                                 <div class="p-3 rounded border flex-grow-1" style="background:var(--bg-subtle);border-color:var(--border-color)!important;">
                                     <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
                                         <div class="fw-bold">🔄 软件版本与检查更新</div>
-                                        <span class="stock-code-pill" id="set-app-version-pill" data-no-i18n="1">Floe v2.1.0</span>
+                                        <span class="stock-code-pill" id="set-app-version-pill" data-no-i18n="1">Floe v{{ app_version | default('2.4.0') }}</span>
                                     </div>
                                     <div class="small text-muted mb-3" id="set-app-channel-desc" data-no-i18n="1">
                                         Channel: detecting...
+                                    </div>
+                                    <div class="update-switch-row mb-3">
+                                        <div>
+                                            <div class="small fw-semibold">启动时自动检查新版本并弹窗提醒</div>
+                                            <div class="text-muted" style="font-size:11.5px;" id="set-auto-update-hint">检测到新版本时弹出更新说明并支持一键升级</div>
+                                        </div>
+                                        <div class="form-check form-switch m-0">
+                                            <input class="form-check-input" type="checkbox" role="switch" id="set-auto-check-update" checked
+                                                   onchange="toggleAutoCheckUpdatePreference(this.checked)" style="cursor:pointer;width:2.5em;height:1.3em;">
+                                        </div>
                                     </div>
                                     <div class="d-flex gap-2 flex-wrap">
                                         <button type="button" class="btn-wb-primary" id="btn-check-update" onclick="checkSoftwareUpdate()">🔄 立即检查更新</button>
@@ -1090,7 +1107,7 @@
             </div>
             <div class="modal-body pt-2 pb-4 px-4">
                 <div class="text-center mb-3">
-                    <img id="about-modal-icon" src="/static/icons/floe_icon_bull.png?v=2.0.3" alt="Floe"
+                    <img id="about-modal-icon" src="/static/icons/floe_icon_bull.png?v={{ app_version | default('2.4.0') }}" alt="Floe"
                          style="width:72px;height:72px;border-radius:16px;box-shadow:0 6px 18px rgba(0,0,0,0.22);" class="mb-2">
                     <h4 class="fw-bold m-0" data-no-i18n="1">Floe</h4>
                     <div class="small text-muted mt-1">适合中国宝宝体质的 A 股选股软件</div>
@@ -1100,7 +1117,7 @@
                     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
                         <div>
                             <span class="small text-muted">当前版本</span>
-                            <span class="stock-code-pill ms-2" id="about-version-badge" data-no-i18n="1">v2.1.0</span>
+                            <span class="stock-code-pill ms-2" id="about-version-badge" data-no-i18n="1">v{{ app_version | default('2.4.0') }}</span>
                         </div>
                         <div class="d-flex gap-2">
                             <button type="button" class="btn-wb-secondary" id="btn-toggle-changelog" onclick="toggleAboutChangelog()">📋 查看更新内容</button>
@@ -1149,7 +1166,7 @@
         <div class="modal-content" style="background:var(--bg-surface);color:var(--text-primary);border:1px solid var(--border-color);">
             <div class="modal-body p-4">
                 <div class="d-flex align-items-center gap-3 mb-3">
-                    <img id="onboarding-modal-icon" src="/static/icons/floe_icon_bull.png?v=2.0.3" alt="Floe" style="width:54px;height:54px;border-radius:13px;box-shadow:0 4px 14px rgba(0,0,0,0.2);">
+                    <img id="onboarding-modal-icon" src="/static/icons/floe_icon_bull.png?v={{ app_version | default('2.4.0') }}" alt="Floe" style="width:54px;height:54px;border-radius:13px;box-shadow:0 4px 14px rgba(0,0,0,0.2);">
                     <div>
                         <h5 class="fw-bold m-0" data-no-i18n="1">Welcome to Floe</h5>
                         <div class="small text-muted">适合中国宝宝体质的 A 股选股软件</div>
@@ -1211,6 +1228,97 @@
                 <div class="d-flex justify-content-end gap-2">
                     <button type="button" class="btn-wb-secondary" data-bs-dismiss="modal">知道了</button>
                     <button type="button" class="btn-wb-primary" id="conflict-modal-jump-btn" onclick="jumpFromConflictModal()">前往查看该任务 →</button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Kazumi 风格软件更新提示与一键应用内更新弹窗 -->
+<div class="modal fade" id="softwareUpdateModal" tabindex="-1" aria-labelledby="softwareUpdateModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg">
+        <div class="modal-content" style="background:var(--bg-surface);color:var(--text-primary);border:1px solid var(--border-color);">
+            <div class="modal-header border-0 pb-1">
+                <h5 class="modal-title fs-6 fw-bold" id="softwareUpdateModalLabel">🚀 发现新版本</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body pt-2 pb-3 px-4">
+                <div class="update-modal-hero mb-3">
+                    <img id="update-modal-icon" src="/static/icons/floe_icon_bull.png?v={{ app_version | default('2.4.0') }}" alt="Floe"
+                         style="width:52px;height:52px;border-radius:12px;box-shadow:0 4px 12px rgba(0,0,0,0.2);flex-shrink:0;">
+                    <div class="flex-grow-1 min-w-0">
+                        <div class="d-flex align-items-center flex-wrap gap-2 mb-1">
+                            <span class="fw-bold fs-6" data-no-i18n="1" id="upd-release-title">Floe Update</span>
+                            <span class="update-ver-compare" id="upd-version-compare" data-no-i18n="1">v0.0.0 → v0.0.0</span>
+                        </div>
+                        <div class="small text-muted d-flex flex-wrap gap-3" id="upd-meta-line" data-no-i18n="1"></div>
+                    </div>
+                </div>
+
+                <!-- 更新内容（Markdown 渲染） -->
+                <div class="mb-3">
+                    <div class="small fw-semibold text-muted mb-1">📋 更新内容</div>
+                    <div class="update-notes-box markdown-body" id="upd-release-notes"></div>
+                </div>
+
+                <!-- 不可自动原地更新时的保护说明（例如无 remote 的开发源码目录） -->
+                <div id="upd-blocked-box" class="alert alert-info py-2 small mb-3" style="display:none;" data-no-i18n="1"></div>
+
+                <!-- 一键更新下载 / 校验 / 倒计时重启面板 -->
+                <div id="upd-progress-panel" class="update-progress-card mb-3" style="display:none;">
+                    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+                        <span class="small fw-bold" id="upd-phase-text" data-no-i18n="1">准备下载更新...</span>
+                        <span class="small text-muted code-font" id="upd-source-badge" data-no-i18n="1"></span>
+                    </div>
+                    <div class="progress mb-2" style="height: 18px;">
+                        <div class="progress-bar progress-bar-striped progress-bar-animated" id="upd-progress-bar"
+                             role="progressbar" style="width: 0%; background-color: var(--brand-primary);"
+                             aria-valuenow="0" aria-valuemin="0" aria-valuemax="100">0%</div>
+                    </div>
+                    <div class="d-flex justify-content-between align-items-center small text-muted code-font flex-wrap gap-2" id="upd-stats-line" data-no-i18n="1">
+                        <span>0 MB / -- MB</span>
+                        <span>--</span>
+                    </div>
+
+                    <!-- 3 秒倒计时自动重启栏 -->
+                    <div id="upd-countdown-box" class="mt-3 p-2 rounded border d-flex justify-content-between align-items-center flex-wrap gap-2"
+                         style="display:none !important;background:var(--bg-surface);border-color:var(--brand-border)!important;">
+                        <div class="small fw-semibold" id="upd-countdown-text" data-no-i18n="1"></div>
+                        <div class="d-flex gap-2">
+                            <button type="button" class="btn-wb-ghost btn-sm" id="btn-upd-pause-countdown" onclick="pauseUpdateAutoRestart()">暂停自动重启</button>
+                            <button type="button" class="btn-wb-primary btn-sm" id="btn-upd-apply-now" onclick="applySoftwareUpdateNow(false)">⚡ 立即重启更新</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 后台活跃任务互斥提醒框 -->
+                <div id="upd-active-task-box" class="alert alert-warning py-2 px-3 small mb-3" style="display:none;">
+                    <div class="fw-bold mb-1" id="upd-active-task-title" data-no-i18n="1">⏳ 检测到后台任务正在运行</div>
+                    <div class="mb-2" id="upd-active-task-desc" data-no-i18n="1"></div>
+                    <div class="d-flex gap-2 flex-wrap">
+                        <button type="button" class="btn-wb-secondary btn-sm" onclick="waitActiveTaskForUpdate()">等待任务完成后重启</button>
+                        <button type="button" class="btn-wb-primary btn-sm" onclick="forceContinueUpdateWithActiveTask()">仍要立即强制重启</button>
+                    </div>
+                </div>
+
+                <!-- 错误与手动兜底框 -->
+                <div id="upd-error-box" class="alert alert-danger py-2 px-3 small mb-0" style="display:none;">
+                    <div class="fw-semibold mb-2" id="upd-error-text" data-no-i18n="1"></div>
+                    <div class="d-flex gap-2 flex-wrap">
+                        <button type="button" class="btn-wb-primary btn-sm" onclick="startOneClickUpdate(false)">🔄 重试一键更新</button>
+                        <a id="upd-error-manual-link" href="https://github.com/Leo-luxy/Floe/releases" target="_blank" rel="noopener noreferrer"
+                           class="btn-wb-secondary btn-sm" style="text-decoration:none;">🌐 浏览器手动下载</a>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer border-0 pt-0 px-4 pb-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
+                <button type="button" class="btn-wb-ghost" id="btn-upd-skip" onclick="skipThisUpdateVersion()">跳过此版本</button>
+                <div class="d-flex gap-2 flex-wrap">
+                    <button type="button" class="btn-wb-secondary" id="btn-upd-later" data-bs-dismiss="modal">稍后提醒</button>
+                    <button type="button" class="btn-wb-secondary" id="btn-upd-cancel" style="display:none;" onclick="cancelOneClickUpdate()">取消下载</button>
+                    <a id="btn-upd-manual-dl" href="https://github.com/Leo-luxy/Floe/releases" target="_blank" rel="noopener noreferrer"
+                       class="btn-wb-secondary" style="display:none;text-decoration:none;">前往 GitHub Releases ↗</a>
+                    <button type="button" class="btn-wb-primary" id="btn-upd-start" onclick="startOneClickUpdate(false)">🚀 一键更新</button>
                 </div>
             </div>
         </div>
@@ -1324,6 +1432,79 @@
         return String(value ?? '').replace(/[&<>"']/g, c => ({
             '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
         }[c]));
+    }
+
+    const _SAFE_HTML_DROP_TAGS = new Set([
+        'SCRIPT', 'IFRAME', 'OBJECT', 'EMBED', 'SVG', 'MATH',
+        'STYLE', 'LINK', 'META', 'BASE', 'FORM', 'INPUT',
+        'BUTTON', 'TEXTAREA', 'SELECT', 'NOSCRIPT', 'TEMPLATE'
+    ]);
+    const _SAFE_MD_URL_RE = /^(?:https?:|mailto:|\/(?!\/)|#)/i;
+
+    function sanitizeHtml(rawHtml) {
+        const text = String(rawHtml ?? '');
+        if (typeof DOMParser === 'undefined') {
+            return escapeHtml(text);
+        }
+        const doc = new DOMParser().parseFromString(text, 'text/html');
+        const walk = (node) => {
+            const children = Array.from(node.childNodes || []);
+            for (const child of children) {
+                if (child.nodeType === 1) {
+                    if (_SAFE_HTML_DROP_TAGS.has(child.tagName)) {
+                        child.remove();
+                        continue;
+                    }
+                    for (const attr of Array.from(child.attributes || [])) {
+                        const lname = String(attr.name || '').toLowerCase();
+                        if (
+                            lname.startsWith('on')
+                            || lname === 'style'
+                            || lname === 'srcdoc'
+                            || lname === 'formaction'
+                        ) {
+                            child.removeAttribute(attr.name);
+                            continue;
+                        }
+                        if (lname === 'href' || lname === 'src' || lname === 'xlink:href') {
+                            const val = String(attr.value || '').replace(/[\u0000-\u0020]+/g, '');
+                            if (val && !_SAFE_MD_URL_RE.test(val)) {
+                                child.removeAttribute(attr.name);
+                            }
+                        }
+                    }
+                    if (child.tagName === 'A' && child.hasAttribute('href')) {
+                        const href = child.getAttribute('href') || '';
+                        if (/^https?:/i.test(href)) {
+                            child.setAttribute('rel', 'noopener noreferrer');
+                            child.setAttribute('target', '_blank');
+                        }
+                    }
+                    walk(child);
+                }
+            }
+        };
+        if (doc && doc.body) {
+            walk(doc.body);
+            return doc.body.innerHTML;
+        }
+        return escapeHtml(text);
+    }
+
+    function safeMd(mdText) {
+        const raw = String(mdText ?? '');
+        if (typeof marked !== 'undefined' && marked && typeof marked.parse === 'function') {
+            return sanitizeHtml(marked.parse(raw));
+        }
+        return `<pre style="white-space:pre-wrap;margin:0;">${escapeHtml(raw)}</pre>`;
+    }
+
+    function getClientAppVersion() {
+        if (typeof document !== 'undefined' && document.documentElement && typeof document.documentElement.getAttribute === 'function') {
+            const v = String(document.documentElement.getAttribute('data-app-version') || '').trim();
+            if (/^\d+\.\d+/.test(v)) return v;
+        }
+        return '2.4.0';
     }
 
     function toCode6(code) {
@@ -2004,7 +2185,7 @@
 
                 // 3. 同步版本、安装渠道、数据隔离目录、更新内容及语言/图标/代理状态
                 if (data.app) {
-                    const verNum = data.app.version || '2.1.0';
+                    const verNum = data.app.version || getClientAppVersion();
                     const verStr = `${data.app.name || 'Floe'} v${verNum}`;
                     const pillVer = document.getElementById('set-app-version-pill');
                     if (pillVer) pillVer.textContent = verStr;
@@ -2024,6 +2205,9 @@
 
                 if (data.preferences) {
                     wbDesktopNotificationsEnabled = (data.preferences.desktop_notifications !== false);
+                    wbAutoCheckUpdateEnabled = (data.preferences.auto_check_update !== false);
+                    const autoChkEl = document.getElementById('set-auto-check-update');
+                    if (autoChkEl) autoChkEl.checked = wbAutoCheckUpdateEnabled;
                     applyIconVariantClient(data.preferences.icon_variant || 'bull');
                     syncLanguageButtons(data.preferences.language || 'zh-CN');
                     if (typeof window.wbApplyLanguage === 'function') {
@@ -2048,15 +2232,24 @@
 
     // ==================== 图标切换 · 关于我们 · 语言切换 · 检查更新 · 权限体检 ====================
     let wbDesktopNotificationsEnabled = true;
+    let wbAutoCheckUpdateEnabled = true;
     let wbOnboardingShownOnce = false;
     let wbCurrentIconVariant = localStorage.getItem('floeIconVariant') === 'bear' ? 'bear' : 'bull';
     let wbCachedChangelog = { zh: '', en: '' };
+    let wbLatestUpdateInfo = null;
+    let wbUpdatePollTimer = null;
+    let wbUpdateCountdownTimer = null;
+    let wbUpdateCountdownSec = 0;
+    let wbUpdatePendingAction = 'start'; // 'start' | 'apply'
+    let wbUpdateWaitTaskTimer = null;
+    let wbUpdateReconnectingTimer = null;
 
     function applyIconVariantClient(variant) {
         wbCurrentIconVariant = (variant === 'bear') ? 'bear' : 'bull';
         try { localStorage.setItem('floeIconVariant', wbCurrentIconVariant); } catch (e) {}
-        const iconSrc = `/static/icons/floe_icon_${wbCurrentIconVariant}.png?v=2.0.3`;
-        const favSrc = `/static/icons/favicon_${wbCurrentIconVariant}.png?v=2.0.3`;
+        const verTag = encodeURIComponent(getClientAppVersion());
+        const iconSrc = `/static/icons/floe_icon_${wbCurrentIconVariant}.png?v=${verTag}`;
+        const favSrc = `/static/icons/favicon_${wbCurrentIconVariant}.png?v=${verTag}`;
 
         const sbIcon = document.getElementById('sidebar-brand-icon');
         if (sbIcon) sbIcon.src = iconSrc;
@@ -2064,6 +2257,8 @@
         if (abIcon) abIcon.src = iconSrc;
         const onbIcon = document.getElementById('onboarding-modal-icon');
         if (onbIcon) onbIcon.src = iconSrc;
+        const updIcon = document.getElementById('update-modal-icon');
+        if (updIcon) updIcon.src = iconSrc;
         const favEl = document.getElementById('page-favicon');
         if (favEl) favEl.href = favSrc;
 
@@ -2123,7 +2318,7 @@
         if (willOpen) {
             const isEn = (typeof window.wbGetLang === 'function' && window.wbGetLang() === 'en-US');
             const md = isEn ? (wbCachedChangelog.en || wbCachedChangelog.zh) : (wbCachedChangelog.zh || wbCachedChangelog.en);
-            clBox.innerHTML = md ? marked.parse(md) : '<div class="text-muted">Floe v2.1.0</div>';
+            clBox.innerHTML = md ? safeMd(md) : `<div class="text-muted">Floe v${escapeHtml(getClientAppVersion())}</div>`;
             clBox.style.display = 'block';
             if (btnCl) btnCl.textContent = window.wbT ? window.wbT('▴ 收起更新内容', '▴ Hide Changelog') : '▴ 收起更新内容';
         } else {
@@ -2145,21 +2340,18 @@
                 if (box) box.innerHTML = `<div class="text-warning mt-1">⚠️ ${escapeHtml(data.message)}</div>`;
                 return;
             }
+            wbLatestUpdateInfo = data;
+            syncTopbarUpdatePill(data);
             if (!data.has_update) {
                 if (box) box.innerHTML = `<div class="text-success fw-semibold mt-1">✅ ${window.wbT ? window.wbT(`当前已是最新版本 (v${data.current_version})`, `Up to date (v${data.current_version})`) : `已是最新版本 v${data.current_version}`}</div>`;
                 return;
             }
-            const assetBtn = data.recommended_asset?.url
-                ? `<a href="${escapeHtml(data.recommended_asset.url)}" target="_blank" rel="noopener noreferrer" class="btn-wb-primary mt-2" style="text-decoration:none;display:inline-flex;">⬇️ 下载 ${escapeHtml(data.recommended_asset.name)}</a>`
-                : '';
-            if (box) {
-                box.innerHTML = `
-                    <div class="p-2 rounded border mt-2" style="background:var(--bg-surface);border-color:var(--brand-primary)!important;" data-no-i18n="1">
-                        <div class="fw-bold text-primary">🎉 发现新版本 ${escapeHtml(data.latest_tag)} (${escapeHtml(data.published_at)})</div>
-                        ${data.release_notes ? `<pre class="mt-2 mb-1 p-2 rounded small" style="max-height:140px;overflow:auto;background:var(--bg-subtle);white-space:pre-wrap;">${escapeHtml(data.release_notes)}</pre>` : ''}
-                        ${assetBtn}
-                    </div>`;
+            const aboutModalEl = document.getElementById('aboutModal');
+            if (aboutModalEl && window.bootstrap?.Modal) {
+                const inst = bootstrap.Modal.getInstance(aboutModalEl);
+                if (inst) inst.hide();
             }
+            showSoftwareUpdateModal(data);
         })
         .catch(err => {
             if (btn) btn.disabled = false;
@@ -2324,6 +2516,527 @@
         } catch (e) {}
     }
 
+    function wbShouldAutoShowUpdateModal(data, isAutoCheck) {
+        if (!data || !data.success || !data.has_update) return false;
+        if (isAutoCheck && data.is_skipped) return false;
+        return true;
+    }
+
+    function _formatBytes(bytesVal) {
+        const n = Number(bytesVal || 0);
+        if (!n || n <= 0) return '0 B';
+        if (n < 1024) return `${n} B`;
+        if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+        return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+    }
+
+    function _clearUpdateTimers() {
+        if (wbUpdatePollTimer && typeof clearInterval === 'function') {
+            clearInterval(wbUpdatePollTimer);
+            wbUpdatePollTimer = null;
+        }
+        if (wbUpdateCountdownTimer && typeof clearInterval === 'function') {
+            clearInterval(wbUpdateCountdownTimer);
+            wbUpdateCountdownTimer = null;
+        }
+        if (wbUpdateWaitTaskTimer && typeof clearInterval === 'function') {
+            clearInterval(wbUpdateWaitTaskTimer);
+            wbUpdateWaitTaskTimer = null;
+        }
+    }
+
+    function syncTopbarUpdatePill(data) {
+        const pill = document.getElementById('topbar-update-pill');
+        const txt = document.getElementById('topbar-update-pill-text');
+        if (!pill || !txt) return;
+        if (data && data.success && data.has_update) {
+            txt.textContent = window.wbT
+                ? window.wbT(`新版本 v${data.latest_version}`, `Update v${data.latest_version}`)
+                : `新版本 v${data.latest_version}`;
+            pill.style.display = 'inline-flex';
+        } else {
+            pill.style.display = 'none';
+        }
+    }
+
+    function toggleAutoCheckUpdatePreference(checked) {
+        wbAutoCheckUpdateEnabled = !!checked;
+        fetch('/api/settings/save_preferences', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ auto_check_update: wbAutoCheckUpdateEnabled })
+        })
+        .then(r => r.json())
+        .then(data => {
+            if (data.success && typeof showToast === 'function') {
+                const msg = wbAutoCheckUpdateEnabled
+                    ? (window.wbT ? window.wbT('已开启启动自动检查更新提醒', 'Auto update check enabled') : '已开启自动检查更新')
+                    : (window.wbT ? window.wbT('已关闭启动自动检查更新提醒', 'Auto update check disabled') : '已关闭自动检查更新');
+                showToast(msg, 'success');
+            }
+        })
+        .catch(() => {});
+    }
+
+    function openCachedOrCheckUpdateModal() {
+        if (wbLatestUpdateInfo && wbLatestUpdateInfo.has_update) {
+            showSoftwareUpdateModal(wbLatestUpdateInfo);
+            return;
+        }
+        openSoftwareUpdateCheck(true);
+    }
+
+    function openSoftwareUpdateCheck(userInitiated = false) {
+        fetch('/api/settings/check_update', { cache: 'no-store' })
+        .then(r => r.json())
+        .then(data => {
+            if (!data || !data.success) {
+                if (userInitiated && typeof showToast === 'function') {
+                    showToast(data?.message || '检查更新失败', 'error');
+                }
+                return;
+            }
+            wbLatestUpdateInfo = data;
+            syncTopbarUpdatePill(data);
+            if (data.has_update) {
+                showSoftwareUpdateModal(data);
+            } else if (userInitiated && typeof showToast === 'function') {
+                const msg = window.wbT
+                    ? window.wbT(`当前已是最新版本 (v${data.current_version})`, `You are up to date (v${data.current_version})`)
+                    : `当前已是最新版本 (v${data.current_version})`;
+                showToast(msg, 'success');
+            }
+        })
+        .catch(err => {
+            if (userInitiated && typeof showToast === 'function') {
+                showToast(err.message || '检查更新失败', 'error');
+            }
+        });
+    }
+    window.openSoftwareUpdateCheck = openSoftwareUpdateCheck;
+
+    function runStartupAutoUpdateCheck() {
+        if (!wbAutoCheckUpdateEnabled) return;
+        fetch('/api/settings/check_update?auto=1', { cache: 'no-store' })
+        .then(r => r.json())
+        .then(data => {
+            if (!data || !data.success) return;
+            wbLatestUpdateInfo = data;
+            syncTopbarUpdatePill(data);
+            if (!wbShouldAutoShowUpdateModal(data, true)) return;
+            const onbEl = document.getElementById('onboardingModal');
+            if (onbEl && onbEl.classList && onbEl.classList.contains('show')) return;
+            showSoftwareUpdateModal(data);
+        })
+        .catch(() => {});
+    }
+
+    function showSoftwareUpdateModal(data) {
+        if (!data) return;
+        wbLatestUpdateInfo = data;
+        _clearUpdateTimers();
+
+        const titleEl = document.getElementById('upd-release-title');
+        const verCompEl = document.getElementById('upd-version-compare');
+        const metaLineEl = document.getElementById('upd-meta-line');
+        const notesEl = document.getElementById('upd-release-notes');
+        const blockedEl = document.getElementById('upd-blocked-box');
+        const progPanel = document.getElementById('upd-progress-panel');
+        const cdBox = document.getElementById('upd-countdown-box');
+        const taskBox = document.getElementById('upd-active-task-box');
+        const errBox = document.getElementById('upd-error-box');
+
+        const startBtn = document.getElementById('btn-upd-start');
+        const cancelBtn = document.getElementById('btn-upd-cancel');
+        const manualBtn = document.getElementById('btn-upd-manual-dl');
+        const skipBtn = document.getElementById('btn-upd-skip');
+        const laterBtn = document.getElementById('btn-upd-later');
+
+        if (titleEl) titleEl.textContent = data.release_name || `Floe ${data.latest_tag}`;
+        if (verCompEl) verCompEl.textContent = `v${data.current_version} → v${data.latest_version}`;
+
+        const metaParts = [];
+        if (data.published_at) metaParts.push(`📅 ${data.published_at}`);
+        if (data.recommended_asset?.name) {
+            const sz = data.recommended_asset.size_mb ? ` (${data.recommended_asset.size_mb} MB)` : '';
+            metaParts.push(`📦 ${data.recommended_asset.name}${sz}`);
+        }
+        metaParts.push('🔒 SHA256 强制校验');
+        if (metaLineEl) metaLineEl.textContent = metaParts.join(' · ');
+
+        const rawNotes = String(data.release_notes || '').trim();
+        if (notesEl) {
+            if (rawNotes) {
+                notesEl.innerHTML = safeMd(rawNotes);
+            } else {
+                notesEl.innerHTML = `<div class="text-muted">${window.wbT ? window.wbT('暂无详细更新说明，点击前往 GitHub Release 查看完整变更。', 'No detailed release notes provided.') : '暂无更新说明'}</div>`;
+            }
+        }
+
+        if (progPanel) progPanel.style.display = 'none';
+        if (cdBox) cdBox.style.setProperty('display', 'none', 'important');
+        if (taskBox) taskBox.style.display = 'none';
+        if (errBox) errBox.style.display = 'none';
+        if (cancelBtn) cancelBtn.style.display = 'none';
+        if (laterBtn) laterBtn.style.display = 'inline-flex';
+        if (skipBtn) skipBtn.style.display = 'inline-flex';
+
+        const manualHref = data.recommended_asset?.url || data.html_url || 'https://github.com/Leo-luxy/Floe/releases';
+        if (manualBtn) manualBtn.href = manualHref;
+        const errManual = document.getElementById('upd-error-manual-link');
+        if (errManual) errManual.href = manualHref;
+
+        const canInApp = !!data.can_in_app_update;
+        if (blockedEl) {
+            if (canInApp) {
+                blockedEl.style.display = 'none';
+            } else {
+                const isEn = (typeof window.wbGetLang === 'function' && window.wbGetLang() === 'en-US');
+                const reason = isEn ? (data.blocked_reason_en || data.blocked_reason_zh) : (data.blocked_reason_zh || data.blocked_reason_en);
+                blockedEl.textContent = `🛡️ ${reason || '当前源码开发模式受保护，不会自动覆盖本地代码；您仍可前往发布页手动下载独立桌面版本。'}`;
+                blockedEl.style.display = 'block';
+            }
+        }
+        if (startBtn) {
+            startBtn.style.display = canInApp ? 'inline-flex' : 'none';
+            startBtn.disabled = false;
+        }
+        if (manualBtn) {
+            manualBtn.style.display = canInApp ? 'none' : 'inline-flex';
+        }
+
+        // 若后台已有进行中或已下载就绪的更新任务，自动恢复进度条与状态
+        const job = data.update_job;
+        if (job && ['downloading', 'verifying', 'extracting', 'ready_to_restart'].includes(job.phase)) {
+            _renderUpdateJobProgress(job, data.active_task);
+            if (['downloading', 'verifying', 'extracting'].includes(job.phase)) {
+                _startUpdateJobPolling();
+            }
+        }
+
+        const modalEl = document.getElementById('softwareUpdateModal');
+        if (modalEl && typeof window !== 'undefined' && window.bootstrap && window.bootstrap.Modal) {
+            window.bootstrap.Modal.getOrCreateInstance(modalEl).show();
+        }
+    }
+
+    function _renderActiveTaskWarning(activeTask, pendingAction) {
+        wbUpdatePendingAction = pendingAction;
+        const taskBox = document.getElementById('upd-active-task-box');
+        const descEl = document.getElementById('upd-active-task-desc');
+        if (!taskBox || !descEl) return;
+        const tName = activeTask?.task_name || '后台任务';
+        const pct = Number(activeTask?.progress || 0);
+        const stepMsg = activeTask?.latest_message ? `（${activeTask.latest_message}）` : '';
+        descEl.textContent = window.wbT
+            ? window.wbT(
+                `当前「${tName}」正在执行中（进度 ${pct}%）${stepMsg}。立即替换重启将中断该任务；建议等待任务结束后再继续。`,
+                `Task "${tName}" is running (${pct}%)${stepMsg}. Restarting now will interrupt it.`
+            )
+            : `当前「${tName}」正在执行中（进度 ${pct}%）`;
+        taskBox.style.display = 'block';
+    }
+
+    function _startUpdateCountdown(seconds = 3) {
+        if (wbUpdateCountdownTimer && typeof clearInterval === 'function') {
+            clearInterval(wbUpdateCountdownTimer);
+        }
+        wbUpdateCountdownSec = seconds;
+        const cdBox = document.getElementById('upd-countdown-box');
+        const cdText = document.getElementById('upd-countdown-text');
+        if (cdBox) cdBox.style.setProperty('display', 'flex', 'important');
+        if (cdText) cdText.textContent = `✅ 安装包校验就绪，将在 ${wbUpdateCountdownSec} 秒后自动替换并重启...`;
+
+        if (typeof setInterval !== 'function') return;
+        wbUpdateCountdownTimer = setInterval(() => {
+            wbUpdateCountdownSec -= 1;
+            if (wbUpdateCountdownSec <= 0) {
+                if (typeof clearInterval === 'function') clearInterval(wbUpdateCountdownTimer);
+                wbUpdateCountdownTimer = null;
+                applySoftwareUpdateNow(false);
+                return;
+            }
+            if (cdText) cdText.textContent = `✅ 安装包校验就绪，将在 ${wbUpdateCountdownSec} 秒后自动替换并重启...`;
+        }, 1000);
+    }
+
+    function pauseUpdateAutoRestart() {
+        if (wbUpdateCountdownTimer && typeof clearInterval === 'function') {
+            clearInterval(wbUpdateCountdownTimer);
+            wbUpdateCountdownTimer = null;
+        }
+        const cdText = document.getElementById('upd-countdown-text');
+        if (cdText) cdText.textContent = '⏸️ 已暂停自动倒计时，就绪后可随时点击右侧「立即重启更新」。';
+    }
+
+    function _renderUpdateJobProgress(job, activeTask) {
+        if (!job) return;
+        const progPanel = document.getElementById('upd-progress-panel');
+        const phaseEl = document.getElementById('upd-phase-text');
+        const srcEl = document.getElementById('upd-source-badge');
+        const barEl = document.getElementById('upd-progress-bar');
+        const statsEl = document.getElementById('upd-stats-line');
+        const cdBox = document.getElementById('upd-countdown-box');
+        const errBox = document.getElementById('upd-error-box');
+        const errText = document.getElementById('upd-error-text');
+        const startBtn = document.getElementById('btn-upd-start');
+        const cancelBtn = document.getElementById('btn-upd-cancel');
+
+        if (progPanel) progPanel.style.display = 'block';
+        if (errBox) errBox.style.display = 'none';
+
+        const pct = Math.max(0, Math.min(100, Number(job.progress || 0)));
+        if (barEl) {
+            barEl.style.width = `${pct}%`;
+            barEl.textContent = `${pct}%`;
+            barEl.setAttribute('aria-valuenow', String(pct));
+        }
+        if (srcEl) srcEl.textContent = job.source_label || '';
+
+        const dlStr = _formatBytes(job.downloaded_bytes);
+        const totStr = job.total_bytes > 0 ? _formatBytes(job.total_bytes) : '--';
+        const spd = Number(job.speed_bps || 0);
+        const spdStr = spd > 0 ? `${_formatBytes(spd)}/s` : '--';
+        const etaStr = (job.eta_seconds !== null && job.eta_seconds !== undefined) ? ` · 剩余约 ${job.eta_seconds}s` : '';
+        if (statsEl) {
+            statsEl.innerHTML = `<span>${escapeHtml(dlStr)} / ${escapeHtml(totStr)}</span><span>${escapeHtml(spdStr)}${escapeHtml(etaStr)}</span>`;
+        }
+
+        const phase = job.phase;
+        if (phase === 'downloading') {
+            if (phaseEl) phaseEl.textContent = '⬇️ 正在下载更新包...';
+            if (startBtn) startBtn.style.display = 'none';
+            if (cancelBtn) cancelBtn.style.display = 'inline-flex';
+            if (cdBox) cdBox.style.setProperty('display', 'none', 'important');
+        } else if (phase === 'verifying') {
+            if (phaseEl) phaseEl.textContent = '🔒 正在核验官方 SHA256 完整性指纹...';
+            if (startBtn) startBtn.style.display = 'none';
+            if (cancelBtn) cancelBtn.style.display = 'none';
+        } else if (phase === 'extracting') {
+            if (phaseEl) phaseEl.textContent = '📦 校验通过！正在安全解包并准备替换...';
+            if (startBtn) startBtn.style.display = 'none';
+            if (cancelBtn) cancelBtn.style.display = 'none';
+        } else if (phase === 'ready_to_restart') {
+            _clearUpdateTimers();
+            if (phaseEl) phaseEl.textContent = '✅ 新版本已校验就绪！';
+            if (startBtn) startBtn.style.display = 'none';
+            if (cancelBtn) cancelBtn.style.display = 'none';
+            if (activeTask) {
+                if (cdBox) cdBox.style.setProperty('display', 'none', 'important');
+                _renderActiveTaskWarning(activeTask, 'apply');
+            } else {
+                const taskBox = document.getElementById('upd-active-task-box');
+                if (taskBox) taskBox.style.display = 'none';
+                _startUpdateCountdown(3);
+            }
+        } else if (phase === 'cancelled') {
+            _clearUpdateTimers();
+            if (phaseEl) phaseEl.textContent = '⏹️ 已取消更新下载';
+            if (startBtn) { startBtn.style.display = 'inline-flex'; startBtn.disabled = false; }
+            if (cancelBtn) cancelBtn.style.display = 'none';
+        } else if (phase === 'failed') {
+            _clearUpdateTimers();
+            if (phaseEl) phaseEl.textContent = '❌ 应用内更新中断';
+            if (startBtn) startBtn.style.display = 'none';
+            if (cancelBtn) cancelBtn.style.display = 'none';
+            if (cdBox) cdBox.style.setProperty('display', 'none', 'important');
+            if (errText) errText.textContent = job.error || '更新失败，请重试或前往发布页手动下载';
+            if (errBox) errBox.style.display = 'block';
+        }
+    }
+
+    function _startUpdateJobPolling() {
+        if (wbUpdatePollTimer && typeof clearInterval === 'function') {
+            clearInterval(wbUpdatePollTimer);
+        }
+        if (typeof setInterval !== 'function') return;
+        wbUpdatePollTimer = setInterval(() => {
+            fetch('/api/settings/update/status', { cache: 'no-store' })
+            .then(r => r.json())
+            .then(res => {
+                if (res && res.success && res.job) {
+                    _renderUpdateJobProgress(res.job, res.active_task);
+                }
+            })
+            .catch(() => {});
+        }, 500);
+    }
+
+    function startOneClickUpdate(forceActive = false) {
+        const startBtn = document.getElementById('btn-upd-start');
+        const errBox = document.getElementById('upd-error-box');
+        const taskBox = document.getElementById('upd-active-task-box');
+        if (errBox) errBox.style.display = 'none';
+        if (taskBox) taskBox.style.display = 'none';
+        if (startBtn) startBtn.disabled = true;
+
+        fetch('/api/settings/update/start', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ force_with_active_task: !!forceActive })
+        })
+        .then(r => r.json())
+        .then(res => {
+            if (!res.success) {
+                if (startBtn) startBtn.disabled = false;
+                if (res.code === 'ACTIVE_TASK_RUNNING') {
+                    _renderActiveTaskWarning(res.active_task, 'start');
+                    return;
+                }
+                const errText = document.getElementById('upd-error-text');
+                if (errText) errText.textContent = res.message || '无法启动更新任务';
+                if (errBox) errBox.style.display = 'block';
+                return;
+            }
+            _renderUpdateJobProgress(res.job, null);
+            if (res.job && ['downloading', 'verifying', 'extracting'].includes(res.job.phase)) {
+                _startUpdateJobPolling();
+            }
+        })
+        .catch(err => {
+            if (startBtn) startBtn.disabled = false;
+            const errText = document.getElementById('upd-error-text');
+            if (errText) errText.textContent = err.message || '网络请求失败';
+            if (errBox) errBox.style.display = 'block';
+        });
+    }
+
+    function cancelOneClickUpdate() {
+        fetch('/api/settings/update/cancel', { method: 'POST' })
+        .then(r => r.json())
+        .then(res => {
+            if (res && res.job) {
+                _renderUpdateJobProgress(res.job, null);
+            }
+        })
+        .catch(() => {});
+    }
+
+    function waitActiveTaskForUpdate() {
+        const taskBox = document.getElementById('upd-active-task-box');
+        const descEl = document.getElementById('upd-active-task-desc');
+        if (descEl) descEl.textContent = '⏳ 正在等待当前后台任务完成，完成后将自动继续更新...';
+        if (wbUpdateWaitTaskTimer && typeof clearInterval === 'function') {
+            clearInterval(wbUpdateWaitTaskTimer);
+        }
+        if (typeof setInterval !== 'function') return;
+        wbUpdateWaitTaskTimer = setInterval(() => {
+            fetch('/api/settings/update/status', { cache: 'no-store' })
+            .then(r => r.json())
+            .then(res => {
+                if (!res || !res.success) return;
+                if (!res.active_task) {
+                    if (typeof clearInterval === 'function') clearInterval(wbUpdateWaitTaskTimer);
+                    wbUpdateWaitTaskTimer = null;
+                    if (taskBox) taskBox.style.display = 'none';
+                    if (wbUpdatePendingAction === 'apply') {
+                        _startUpdateCountdown(3);
+                    } else {
+                        startOneClickUpdate(false);
+                    }
+                }
+            })
+            .catch(() => {});
+        }, 1500);
+    }
+
+    function forceContinueUpdateWithActiveTask() {
+        const taskBox = document.getElementById('upd-active-task-box');
+        if (taskBox) taskBox.style.display = 'none';
+        if (wbUpdatePendingAction === 'apply') {
+            applySoftwareUpdateNow(true);
+        } else {
+            startOneClickUpdate(true);
+        }
+    }
+
+    function _waitWebReloadAfterRestart(targetVersion) {
+        if (wbUpdateReconnectingTimer && typeof clearInterval === 'function') {
+            clearInterval(wbUpdateReconnectingTimer);
+        }
+        if (typeof setInterval !== 'function') return;
+        const startedAt = Date.now();
+        wbUpdateReconnectingTimer = setInterval(() => {
+            if (Date.now() - startedAt > 45000) {
+                if (typeof clearInterval === 'function') clearInterval(wbUpdateReconnectingTimer);
+                return;
+            }
+            fetch('/api/settings/status', { cache: 'no-store' })
+            .then(r => r.json())
+            .then(st => {
+                if (st && st.success && (!targetVersion || st.app?.version === targetVersion)) {
+                    if (typeof clearInterval === 'function') clearInterval(wbUpdateReconnectingTimer);
+                    window.location.reload();
+                }
+            })
+            .catch(() => {});
+        }, 1000);
+    }
+
+    function applySoftwareUpdateNow(forceActive = false) {
+        _clearUpdateTimers();
+        const phaseEl = document.getElementById('upd-phase-text');
+        const cdBox = document.getElementById('upd-countdown-box');
+        const errBox = document.getElementById('upd-error-box');
+        if (phaseEl) phaseEl.textContent = '🔄 正在替换新版本并重启 Floe...';
+        if (cdBox) cdBox.style.setProperty('display', 'none', 'important');
+
+        fetch('/api/settings/update/apply', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ force_with_active_task: !!forceActive })
+        })
+        .then(r => r.json())
+        .then(res => {
+            if (!res.success) {
+                if (res.code === 'ACTIVE_TASK_RUNNING') {
+                    _renderActiveTaskWarning(res.active_task, 'apply');
+                    return;
+                }
+                const errText = document.getElementById('upd-error-text');
+                if (errText) errText.textContent = res.message || '替换重启失败';
+                if (errBox) errBox.style.display = 'block';
+                return;
+            }
+            if (res.launch_mode === 'web') {
+                if (phaseEl) phaseEl.textContent = '🚀 正在重启本地服务并加载新版本，页面即将自动刷新...';
+                _waitWebReloadAfterRestart(res.target_version || '');
+            } else {
+                if (phaseEl) phaseEl.textContent = '🚀 正在关闭当前窗口并启动新版 Floe...';
+            }
+        })
+        .catch(err => {
+            const errText = document.getElementById('upd-error-text');
+            if (errText) errText.textContent = err.message || '触发重启失败';
+            if (errBox) errBox.style.display = 'block';
+        });
+    }
+
+    function skipThisUpdateVersion() {
+        const ver = wbLatestUpdateInfo?.latest_version || '';
+        if (!ver) return;
+        fetch('/api/settings/update/skip_version', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ version: ver })
+        })
+        .then(r => r.json())
+        .then(res => {
+            if (res.success) {
+                if (wbLatestUpdateInfo) wbLatestUpdateInfo.is_skipped = true;
+                const modalEl = document.getElementById('softwareUpdateModal');
+                if (modalEl && typeof window !== 'undefined' && window.bootstrap && window.bootstrap.Modal) {
+                    const inst = window.bootstrap.Modal.getInstance(modalEl);
+                    if (inst) inst.hide();
+                }
+                if (typeof showToast === 'function') {
+                    showToast(`已跳过 v${ver} 的自动弹窗提醒（点击顶栏新版本胶囊仍可随时更新）`, 'info');
+                }
+            }
+        })
+        .catch(() => {});
+    }
+
     function checkSoftwareUpdate() {
         const box = document.getElementById('set-update-result-box');
         const btn = document.getElementById('btn-check-update');
@@ -2346,6 +3059,8 @@
                 }
                 return;
             }
+            wbLatestUpdateInfo = data;
+            syncTopbarUpdatePill(data);
             const sbHint = document.getElementById('sidebar-update-hint');
             if (!data.has_update) {
                 if (sbHint) sbHint.textContent = '✓ Latest';
@@ -2355,23 +3070,17 @@
                 return;
             }
             if (sbHint) sbHint.innerHTML = `<span style="color:#f59e0b;font-weight:700;">⬆ v${escapeHtml(data.latest_version)}</span>`;
-            let actionHtml = '';
-            if (data.upgrade_command) {
-                actionHtml += `<div class="mt-2"><span class="text-muted">CLI Upgrade:</span> <code class="p-1 rounded" style="background:var(--bg-subtle);">${escapeHtml(data.upgrade_command)}</code></div>`;
-            }
-            if (data.recommended_asset?.url) {
-                actionHtml += `<div class="mt-2"><a href="${escapeHtml(data.recommended_asset.url)}" target="_blank" rel="noopener noreferrer" class="btn-wb-primary" style="text-decoration:none;display:inline-flex;">⬇️ Download ${escapeHtml(data.recommended_asset.name)} (${data.recommended_asset.size_mb} MB)</a></div>`;
-            } else {
-                actionHtml += `<div class="mt-2"><a href="${escapeHtml(data.html_url)}" target="_blank" rel="noopener noreferrer" class="btn-wb-secondary" style="text-decoration:none;display:inline-flex;">View Release ${escapeHtml(data.latest_tag)} ↗</a></div>`;
-            }
             if (box) {
                 box.innerHTML = `
                     <div class="p-3 rounded border" style="background:var(--bg-surface);border-color:var(--brand-primary)!important;" data-no-i18n="1">
-                        <div class="fw-bold text-primary">🎉 New Version Available: ${escapeHtml(data.latest_tag)} <span class="small text-muted fw-normal">(${escapeHtml(data.published_at)})</span></div>
-                        ${actionHtml}
-                        ${data.release_notes ? `<pre class="mt-2 mb-0 p-2 rounded small" style="max-height:180px;overflow:auto;background:var(--bg-subtle);white-space:pre-wrap;">${escapeHtml(data.release_notes)}</pre>` : ''}
+                        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+                            <div class="fw-bold text-primary">🎉 发现新版本 ${escapeHtml(data.latest_tag)} <span class="small text-muted fw-normal">(${escapeHtml(data.published_at)})</span></div>
+                            <button type="button" class="btn-wb-primary btn-sm" onclick="openCachedOrCheckUpdateModal()">🚀 查看更新内容并升级</button>
+                        </div>
+                        ${data.upgrade_command ? `<div class="mt-2 small"><span class="text-muted">CLI:</span> <code class="p-1 rounded" style="background:var(--bg-subtle);">${escapeHtml(data.upgrade_command)}</code></div>` : ''}
                     </div>`;
             }
+            showSoftwareUpdateModal(data);
         })
         .catch(err => {
             if (btn) btn.disabled = false;
@@ -2607,7 +3316,7 @@
         });
     }
 
-    function pollTaskStatus(taskId) {
+    function pollTaskStatus(taskId, retryCount = 0) {
         const statusContent = document.getElementById('status-content');
         fetch(`/api/task_status/${taskId}`)
         .then(response => response.json())
@@ -2630,7 +3339,7 @@
                     const mc = document.getElementById('message-container');
                     if (mc) mc.scrollTop = mc.scrollHeight;
                 }, 80);
-                setTimeout(() => pollTaskStatus(taskId), 2000);
+                setTimeout(() => pollTaskStatus(taskId, 0), 2000);
             } else if (data.status === 'completed') {
                 if (typeof wbSetGlobalTask === 'function') wbSetGlobalTask('ai-full', '', false);
                 if (data.degraded) {
@@ -2664,6 +3373,10 @@
             }
         })
         .catch(error => {
+            if (retryCount < 3 && !(error instanceof ReferenceError || error instanceof SyntaxError)) {
+                setTimeout(() => pollTaskStatus(taskId, retryCount + 1), 2500);
+                return;
+            }
             if (typeof wbSetGlobalTask === 'function') wbSetGlobalTask('ai-full', '', false);
             statusContent.innerHTML = `<div class="alert alert-danger">获取状态失败：${escapeHtml(error.message)}</div>`;
         });
@@ -2765,7 +3478,7 @@
         .then(response => response.json())
         .then(data => {
             if (data.success) {
-                document.getElementById('report-body').innerHTML = marked.parse(data.content);
+                document.getElementById('report-body').innerHTML = safeMd(data.content);
             } else {
                 document.getElementById('report-body').innerHTML = `<div class="alert alert-danger">${escapeHtml(data.message)}</div>`;
             }
@@ -2826,7 +3539,7 @@
         });
     }
 
-    function pollQuickTaskStatus(taskId, stockCode, strategyMode = '') {
+    function pollQuickTaskStatus(taskId, stockCode, strategyMode = '', retryCount = 0) {
         const statusContent = document.getElementById('quick-status-content');
         fetch(`/api/quick_task_status/${taskId}`)
         .then(response => response.json())
@@ -2849,7 +3562,7 @@
                     const mc = document.getElementById('quick-message-container');
                     if (mc) mc.scrollTop = mc.scrollHeight;
                 }, 80);
-                setTimeout(() => pollQuickTaskStatus(taskId, stockCode, strategyMode), 2000);
+                setTimeout(() => pollQuickTaskStatus(taskId, stockCode, strategyMode, 0), 2000);
             } else if (data.status === 'completed') {
                 if (typeof wbSetGlobalTask === 'function') wbSetGlobalTask('ai-quick', '', false);
                 statusContent.innerHTML = `<div class="alert alert-success py-2">✅ 快速技术研判完成</div>`;
@@ -2865,6 +3578,10 @@
             }
         })
         .catch(error => {
+            if (retryCount < 3 && !(error instanceof ReferenceError || error instanceof SyntaxError)) {
+                setTimeout(() => pollQuickTaskStatus(taskId, stockCode, strategyMode, retryCount + 1), 2500);
+                return;
+            }
             if (typeof wbSetGlobalTask === 'function') wbSetGlobalTask('ai-quick', '', false);
             statusContent.innerHTML = `<div class="alert alert-danger">获取状态失败：${escapeHtml(error.message)}</div>`;
         });
@@ -2878,7 +3595,7 @@
         .then(response => response.json())
         .then(data => {
             if (data.success) {
-                document.getElementById('quick-report-content').innerHTML = `<div class="markdown-body">${marked.parse(data.report_content)}</div>`;
+                document.getElementById('quick-report-content').innerHTML = `<div class="markdown-body">${safeMd(data.report_content)}</div>`;
             } else {
                 document.getElementById('quick-report-content').innerHTML = `<div class="alert alert-danger">${escapeHtml(data.message)}</div>`;
             }
@@ -3465,7 +4182,7 @@
                 return;
             }
             if (data.success) {
-                document.getElementById('single-function-result').innerHTML = `<div class="alert alert-success py-2">脚本运行成功</div><div class="markdown-body">${marked.parse(data.output || '')}</div>`;
+                document.getElementById('single-function-result').innerHTML = `<div class="alert alert-success py-2">脚本运行成功</div><div class="markdown-body">${safeMd(data.output || '')}</div>`;
             } else {
                 document.getElementById('single-function-result').innerHTML = `<div class="alert alert-danger">${escapeHtml(data.message)}</div><pre class="p-3 rounded border">${escapeHtml(data.error || '')}</pre>`;
             }
@@ -3610,7 +4327,7 @@
         })
         .then(data => {
             if (data.success) {
-                contentContainer.innerHTML = `<div class="markdown-body">${marked.parse(data.content)}</div>`;
+                contentContainer.innerHTML = `<div class="markdown-body">${safeMd(data.content)}</div>`;
             } else {
                 contentContainer.innerHTML = `<div class="alert alert-danger">${escapeHtml(data.message)}</div>`;
             }
@@ -3743,10 +4460,11 @@
         });
     }
 
-    function pollBacktestStatus(taskId) {
+    function pollBacktestStatus(taskId, retryCount = 0) {
         const statusContent = document.getElementById('backtest-status-content');
-        const escapeLog = value => String(value ?? '').replace(/[&<>"']/g,
-            c => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]));
+        const _esc = (typeof escapeHtml === 'function')
+            ? escapeHtml
+            : (v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])));
 
         fetch(`/api/backtest/task_status/${taskId}`)
         .then(response => response.json())
@@ -3754,7 +4472,7 @@
             if (data.status === 'running') {
                 let progress = data.progress || 0;
                 let messages = data.messages || [];
-                let messageHtml = messages.map(msg => `<div>${escapeLog(msg)}</div>`).join('');
+                let messageHtml = messages.map(msg => `<div>${_esc(msg)}</div>`).join('');
                 if (typeof wbSetGlobalTask === 'function') wbSetGlobalTask('backtest', `策略回测 ${progress}%`, true);
                 if (typeof wbUpdateActiveTaskDetail === 'function') wbUpdateActiveTaskDetail('backtest', progress, '', messages[messages.length - 1] || '');
                 statusContent.innerHTML = `
@@ -3769,7 +4487,7 @@
                     const messageContainer = document.getElementById('backtest-message-container');
                     if (messageContainer) messageContainer.scrollTop = messageContainer.scrollHeight;
                 }, 100);
-                setTimeout(() => pollBacktestStatus(taskId), 2000);
+                setTimeout(() => pollBacktestStatus(taskId, 0), 2000);
             } else if (data.status === 'completed' || data.status === 'degraded') {
                 if (typeof wbSetGlobalTask === 'function') wbSetGlobalTask('backtest', '', false);
                 if (typeof wbNotifyTaskDone === 'function') {
@@ -3790,11 +4508,11 @@
             } else if (data.status === 'failed') {
                 if (typeof wbSetGlobalTask === 'function') wbSetGlobalTask('backtest', '', false);
                 let messages = data.messages || [];
-                let messageHtml = messages.map(msg => `<div>${escapeLog(msg)}</div>`).join('');
+                let messageHtml = messages.map(msg => `<div>${_esc(msg)}</div>`).join('');
                 const reason = data.error_summary || [...messages].reverse().find(
                     msg => /失败|异常|过期|未达到/.test(msg)) || '回测未完成，请展开日志查看原因';
                 statusContent.innerHTML = `
-                    <div class="alert alert-danger">${escapeLog(reason)}</div>
+                    <div class="alert alert-danger">${_esc(reason)}</div>
                     <details class="mt-2">
                         <summary>查看详细日志（${messages.length} 条）</summary>
                         <div class="border p-3 mt-2" style="max-height: 320px; overflow-y: auto; overflow-wrap: anywhere;">
@@ -3803,7 +4521,7 @@
                     </details>`;
             } else if (data.status === 'pending') {
                 let messages = data.messages || [];
-                let messageHtml = messages.map(msg => `<div>${escapeLog(msg)}</div>`).join('');
+                let messageHtml = messages.map(msg => `<div>${_esc(msg)}</div>`).join('');
                 if (typeof wbSetGlobalTask === 'function') wbSetGlobalTask('backtest', '策略回测排队中...', true);
                 if (typeof wbUpdateActiveTaskDetail === 'function') wbUpdateActiveTaskDetail('backtest', 0, '等待处理...', messages[messages.length - 1] || '');
                 statusContent.innerHTML = `
@@ -3814,15 +4532,19 @@
                         ${messageHtml}
                     </div>
                 `;
-                setTimeout(() => pollBacktestStatus(taskId), 2000);
+                setTimeout(() => pollBacktestStatus(taskId, 0), 2000);
             } else {
                 if (typeof wbSetGlobalTask === 'function') wbSetGlobalTask('backtest', '', false);
                 statusContent.innerHTML = `<div class="alert alert-warning">任务不存在</div>`;
             }
         })
         .catch(error => {
+            if (retryCount < 3 && !(error instanceof ReferenceError || error instanceof SyntaxError)) {
+                setTimeout(() => pollBacktestStatus(taskId, retryCount + 1), 2500);
+                return;
+            }
             if (typeof wbSetGlobalTask === 'function') wbSetGlobalTask('backtest', '', false);
-            statusContent.innerHTML = `<div class="alert alert-danger">获取状态失败：${escapeLog(error.message)}</div>`;
+            statusContent.innerHTML = `<div class="alert alert-danger">获取状态失败：${_esc(error.message)}</div>`;
         });
     }
 
@@ -3832,7 +4554,7 @@
         .then(data => {
             if (data.success) {
                 parseMonitorSignalsFromMarkdown(data.content);
-                const htmlContent = marked.parse(data.content);
+                const htmlContent = safeMd(data.content);
                 const notes = [];
                 if (data.warning) notes.push(data.warning);
                 if (data.mode && data.mode !== lastBacktestMode) {
@@ -4278,7 +5000,7 @@
         });
     }
 
-    function pollSectorTaskStatus(taskId) {
+    function pollSectorTaskStatus(taskId, retryCount = 0) {
         const statusContent = document.getElementById('sector-status-content');
         fetch(`/api/sector_task_status/${taskId}`)
             .then(r => r.json())
@@ -4296,7 +5018,7 @@
                         <div class="border rounded p-2 code-font" style="max-height:320px;overflow-y:auto;background:var(--bg-subtle);font-size:12px;">
                             ${messages || '<div class="text-muted">等待输出...</div>'}
                         </div>`;
-                    setTimeout(() => pollSectorTaskStatus(taskId), 2000);
+                    setTimeout(() => pollSectorTaskStatus(taskId, 0), 2000);
                 } else if (data.status === 'completed') {
                     if (typeof wbSetGlobalTask === 'function') wbSetGlobalTask('sector', '', false);
                     statusContent.innerHTML = '<div class="alert alert-success py-2 mb-0">✅ 板块任务已完成</div>';
@@ -4304,7 +5026,7 @@
                         .then(r => r.json())
                         .then(rep => {
                             if (rep.success) {
-                                document.getElementById('sector-report-content').innerHTML = marked.parse(rep.content);
+                                document.getElementById('sector-report-content').innerHTML = safeMd(rep.content);
                                 document.getElementById('sector-report').style.display = 'block';
                             }
                         })
@@ -4321,6 +5043,10 @@
                 }
             })
             .catch(err => {
+                if (retryCount < 3 && !(err instanceof ReferenceError || err instanceof SyntaxError)) {
+                    setTimeout(() => pollSectorTaskStatus(taskId, retryCount + 1), 2500);
+                    return;
+                }
                 if (typeof wbSetGlobalTask === 'function') wbSetGlobalTask('sector', '', false);
                 statusContent.innerHTML = `<div class="alert alert-danger mb-0">状态查询失败: ${escapeHtml(err.message)}</div>`;
             });
@@ -4362,7 +5088,7 @@
             .then(r => r.json())
             .then(data => {
                 if (data.success) {
-                    document.getElementById('sector-report-content').innerHTML = marked.parse(data.content);
+                    document.getElementById('sector-report-content').innerHTML = safeMd(data.content);
                     document.getElementById('sector-report').style.display = 'block';
                 } else {
                     showToast('加载报告失败: ' + (data.message || '未知错误'), 'error');
@@ -4433,8 +5159,11 @@
         });
     }
 
-    function pollSelectionTaskStatus(taskId) {
+    function pollSelectionTaskStatus(taskId, retryCount = 0) {
         const statusContent = document.getElementById('selection-status-content');
+        const _esc = (typeof escapeHtml === 'function')
+            ? escapeHtml
+            : (v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])));
 
         fetch(`/api/stock_selection/task_status/${taskId}`)
         .then(response => response.json())
@@ -4442,7 +5171,8 @@
             if (data.status === 'running' || data.status === 'pending') {
                 let progress = data.progress || 0;
                 let messages = data.messages || [];
-                let messageHtml = messages.slice(-20).map(msg => `<div>${msg}</div>`).join('');
+                let messageHtml = messages.slice(-20).map(msg => `<div>${_esc(msg)}</div>`).join('');
+                const safeLabel = _esc(data.progress_label || '');
                 if (typeof wbSetGlobalTask === 'function') {
                     wbSetGlobalTask('selection', `市场选股 ${progress}% ${data.progress_label || ''}`, true);
                 }
@@ -4455,7 +5185,7 @@
                              role="progressbar"
                              style="width: ${progress}%; background-color: #2563eb;"
                              aria-valuenow="${progress}" aria-valuemin="0" aria-valuemax="100">
-                            ${progress}% ${data.progress_label || ''}
+                            ${progress}% ${safeLabel}
                         </div>
                     </div>
                     <div class="border rounded p-3 code-font small" style="max-height: 360px; overflow-y: auto;" id="selection-message-container">
@@ -4466,7 +5196,7 @@
                     const messageContainer = document.getElementById('selection-message-container');
                     if (messageContainer) messageContainer.scrollTop = messageContainer.scrollHeight;
                 }, 100);
-                setTimeout(() => pollSelectionTaskStatus(taskId), 2000);
+                setTimeout(() => pollSelectionTaskStatus(taskId, 0), 2000);
             } else if (data.status === 'degraded' || (data.status === 'completed' && data.degraded)) {
                 if (typeof wbSetGlobalTask === 'function') wbSetGlobalTask('selection', '', false);
                 const warning = document.createElement('div');
@@ -4493,7 +5223,7 @@
             } else if (data.status === 'failed') {
                 if (typeof wbSetGlobalTask === 'function') wbSetGlobalTask('selection', '', false);
                 let messages = data.messages || [];
-                let messageHtml = messages.map(msg => `<div>${msg}</div>`).join('');
+                let messageHtml = messages.map(msg => `<div>${_esc(msg)}</div>`).join('');
                 statusContent.innerHTML = `<div class="alert alert-danger">任务失败：<br>${messageHtml}</div>`;
                 loadSelectionResult();
             } else {
@@ -4502,8 +5232,12 @@
             }
         })
         .catch(error => {
+            if (retryCount < 3 && !(error instanceof ReferenceError || error instanceof SyntaxError)) {
+                setTimeout(() => pollSelectionTaskStatus(taskId, retryCount + 1), 2500);
+                return;
+            }
             if (typeof wbSetGlobalTask === 'function') wbSetGlobalTask('selection', '', false);
-            statusContent.innerHTML = `<div class="alert alert-danger">获取状态失败：${error.message}</div>`;
+            statusContent.innerHTML = `<div class="alert alert-danger">获取状态失败：${_esc(error.message)}</div>`;
         });
     }
 
@@ -5143,8 +5877,12 @@
             }
         });
 
-        // 检测 AI/API 与 Tushare 配置状态（缺失时顶栏展示去设置提醒）
-        refreshSettingsStatus(true);
+        // 检测 AI/API 与 Tushare 配置状态（缺失时顶栏展示去设置提醒），完成后静默检测新版本
+        refreshSettingsStatus(true).finally(() => {
+            if (typeof setTimeout === 'function') {
+                setTimeout(runStartupAutoUpdateCheck, 2200);
+            }
+        });
         if (typeof wbSyncActiveTaskFromServer === 'function') wbSyncActiveTaskFromServer();
 
         // 先静默拉取关注池计数与永久名称映射缓存，再默认打开 01 市场选股首屏

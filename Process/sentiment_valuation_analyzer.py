@@ -15,67 +15,26 @@ from typing import Dict, Optional, Any, List
 
 # 添加父目录到路径
 project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, project_root)
+if project_root not in sys.path:
+    sys.path.insert(0, project_root)
 
-# 加载申万阈值配置
-from shenwan_config import get_shenwan_thresholds
+from Process.base_analyzer import BaseStructuredAnalyzer, load_project_config
 
-# 加载项目配置（使用别名避免与config包冲突）
-import importlib.util
-config_spec = importlib.util.spec_from_file_location("project_config",
-    os.path.join(project_root, 'config.py'))
-project_config = importlib.util.module_from_spec(config_spec)
-config_spec.loader.exec_module(project_config)
+project_config = load_project_config()
 DATA_DIR = project_config.DATA_DIR
 
 
-class SentimentValuationAnalyzer:
+class SentimentValuationAnalyzer(BaseStructuredAnalyzer):
     """情绪估值分析器"""
     
     def __init__(self, ticker: str):
-        self.ticker = ticker
-        self.stock_dir = os.path.join(DATA_DIR, ticker)
+        super().__init__(ticker, data_dir=DATA_DIR, init_shenwan=True)
         self.data = {
             'fund_flow': None,
             'margin': None,
             'valuation': None,
             'company_basic': None
         }
-        self.company_name = None
-        self.result = {}
-        self.shenwan_manager = get_shenwan_thresholds()
-        self.industry_thresholds = None
-    
-    @staticmethod
-    def format_decimal(value, places=2):
-        """统一格式化小数位数"""
-        if value is None or pd.isna(value):
-            return 0.0
-        try:
-            num = float(value)
-            return round(num, places)
-        except (ValueError, TypeError):
-            return 0.0
-    
-    @staticmethod
-    def format_dict_decimals(data):
-        """递归格式化字典中所有数值的小数位数"""
-        if isinstance(data, dict):
-            return {k: SentimentValuationAnalyzer.format_dict_decimals(v) for k, v in data.items()}
-        elif isinstance(data, list):
-            return [SentimentValuationAnalyzer.format_dict_decimals(item) for item in data]
-        elif isinstance(data, (int, float)) and not isinstance(data, bool):
-            # 如果是整数或可以转换为整数的浮点数，保持为整数
-            if isinstance(data, int):
-                return data
-            try:
-                if data.is_integer():
-                    return int(data)
-            except (ValueError, TypeError):
-                pass
-            return SentimentValuationAnalyzer.format_decimal(data)
-        else:
-            return data
     
     def load_all_data(self) -> bool:
         """加载所有可用的情绪估值数据"""
@@ -103,72 +62,8 @@ class SentimentValuationAnalyzer:
     
     def _load_industry_thresholds(self):
         """从申万数据加载行业阈值"""
-        company_basic = self.data.get('company_basic')
-        if not company_basic:
-            self.industry_thresholds = self.shenwan_manager._get_default_thresholds()
-            return
+        self._load_industry_thresholds_from_company_basic(verbose_metrics=True)
 
-        basic_info = company_basic.get('basic_info', {})
-        industry_level = basic_info.get('板块名称层级', '')
-
-        if not industry_level:
-            self.industry_thresholds = self.shenwan_manager._get_default_thresholds()
-            return
-
-        industry_parts = industry_level.split('-')
-        industry_name = industry_parts[-1].strip() if len(industry_parts) > 0 else ''
-
-        if not industry_name:
-            self.industry_thresholds = self.shenwan_manager._get_default_thresholds()
-            return
-
-        # 首先尝试精确匹配
-        level1_info = self.shenwan_manager.get_level1_industry_info(industry_name)
-
-        # 如果精确匹配失败，使用一级行业名称
-        if not level1_info:
-            level1_name = industry_parts[0].strip() if len(industry_parts) > 0 else ''
-            level1_info = self.shenwan_manager.get_level1_industry_info(level1_name)
-            if level1_info:
-                print(f"  精确匹配失败，使用一级行业: {level1_name}")
-
-        if level1_info:
-            self.industry_thresholds = self.shenwan_manager.get_industry_thresholds(
-                industry_name=level1_info.get('行业名称')
-            )
-            print(f"  加载申万行业阈值成功: {level1_info.get('行业名称')}")
-            print(f"    PE基准: {self.industry_thresholds.get('pe_medium', 'N/A')}")
-            print(f"    PB基准: {self.industry_thresholds.get('pb_medium', 'N/A')}")
-        else:
-            self.industry_thresholds = self.shenwan_manager._get_default_thresholds()
-            print(f"  未找到申万行业数据，使用默认阈值")
-    
-    def _load_json(self, key: str, filename: str):
-        """加载JSON数据文件"""
-        filepath = os.path.join(self.stock_dir, filename)
-        if os.path.exists(filepath):
-            try:
-                with open(filepath, 'r', encoding='utf-8') as f:
-                    self.data[key] = json.load(f)
-                print(f"  加载 {filename} 成功")
-            except Exception as e:
-                print(f"  加载 {filename} 失败: {e}")
-        else:
-            print(f"  文件不存在: {filename}")
-    
-    def _load_csv(self, key: str, filename: str):
-        """加载CSV数据文件"""
-        filepath = os.path.join(self.stock_dir, filename)
-        if os.path.exists(filepath):
-            try:
-                df = pd.read_csv(filepath)
-                self.data[key] = df
-                print(f"  加载 {filename} 成功，共 {len(df)} 条数据")
-            except Exception as e:
-                print(f"  加载 {filename} 失败: {e}")
-        else:
-            print(f"  文件不存在: {filename}")
-    
     def _extract_company_name(self):
         """尝试从现有数据中提取公司名称"""
         # 从融资融券数据中提取
@@ -863,13 +758,8 @@ class SentimentValuationAnalyzer:
     def save_result(self):
         """保存分析结果到JSON文件"""
         output_file = os.path.join(self.stock_dir, f'{self.ticker}_sentiment_valuation.json')
-        
-        # 确保目录存在
-        os.makedirs(os.path.dirname(output_file), exist_ok=True)
-
         try:
-            with open(output_file, 'w', encoding='utf-8') as f:
-                json.dump(self.result, f, ensure_ascii=False, indent=2)
+            self._atomic_write_json(output_file, self.result)
             print(f"\n分析结果已保存到: {output_file}")
         except Exception as e:
             print(f"保存结果失败: {e}")

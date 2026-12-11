@@ -210,8 +210,6 @@ class PerformanceForecastAnalyzer:
     def get_ai_analysis(self, analysis_report: str) -> str:
         """获取AI分析结果"""
         try:
-            import ollama
-            
             company_name_display = self.company_name if self.company_name else "未知公司"
             prompt = f"""你是一位专业的量化投资分析师，擅长从业绩预测和分红角度分析股票的投资价值。请基于以下分析报告，从量化投资的角度进行深入分析：
 
@@ -230,23 +228,12 @@ class PerformanceForecastAnalyzer:
 
 请提供详细、专业的分析，基于数据和量化指标，避免泛泛而谈。"""
 
-            from user_settings import describe_ai_backend
-            print(f"正在请求 {describe_ai_backend(AI_CONFIG)}...")
-            client = ollama.Client(host=AI_CONFIG['base_url'])
-            
-            response = client.chat(
-                model=AI_CONFIG['model'],
-                messages=[
-                    {"role": "system", "content": "你是一位专业的量化投资分析师，擅长从业绩预测和分红角度分析股票的投资价值。"},
-                    {"role": "user", "content": prompt}
-                ],
-                options={
-                    "temperature": AI_CONFIG['temperature'],
-                    "num_predict": AI_CONFIG['max_tokens']
-                }
+            from llm_client import safe_get_ai_analysis
+            return safe_get_ai_analysis(
+                prompt,
+                ai_config=AI_CONFIG,
+                system_prompt="你是一位专业的量化投资分析师，擅长从业绩预测和分红角度分析股票的投资价值。",
             )
-            
-            return response['message']['content']
         except Exception as e:
             from user_settings import describe_ai_backend, format_ai_error_hint
             print(f"调用 {describe_ai_backend(AI_CONFIG)} 时出错: {e}")

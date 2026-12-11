@@ -5,7 +5,6 @@
 """
 
 import argparse
-import csv
 import os
 import sys
 from datetime import datetime
@@ -65,38 +64,17 @@ def get_last_end_date(save_path):
     return None
 
 
+from collector_utils import merge_save_csv
+
+
 def save_to_csv(file_path, data, fieldnames, id_field):
     """增量去重保存股东列表 CSV。"""
-    if not data:
-        return
-    os.makedirs(os.path.dirname(os.path.abspath(file_path)), exist_ok=True)
-    existing_data = []
-    if os.path.exists(file_path) and os.path.getsize(file_path) > 0:
-        try:
-            with open(file_path, "r", encoding="utf-8-sig") as f:
-                existing_data = list(csv.DictReader(f))
-        except Exception:
-            existing_data = []
-
-    seen = set()
-    merged = []
-    for row in existing_data + list(data):
-        key = (str(row.get("END_DATE", ""))[:10], str(row.get(id_field, "")))
-        if key in seen:
-            continue
-        seen.add(key)
-        merged.append(row)
-
-    all_fieldnames = list(fieldnames)
-    for row in merged:
-        for k in row.keys():
-            if k not in all_fieldnames:
-                all_fieldnames.append(k)
-
-    with open(file_path, "w", encoding="utf-8-sig", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=all_fieldnames)
-        writer.writeheader()
-        writer.writerows(merged)
+    merge_save_csv(
+        file_path,
+        data,
+        fieldnames,
+        lambda row: (str(row.get("END_DATE", ""))[:10], str(row.get(id_field, ""))),
+    )
 
 
 def fetch_shareholders_data(secucode, end_date=None, start_date=None, page_size=200, save_path=None):

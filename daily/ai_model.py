@@ -187,6 +187,7 @@ class AIPredictor:
         plt.tight_layout()
         chart_path = os.path.join(stock_dir, f'{self.ticker}_ai_predictions.png')
         plt.savefig(chart_path)
+        plt.close()
         print(f"预测结果图表已保存为: {chart_path}")
     
     def feature_importance(self, X_train):
@@ -221,6 +222,7 @@ class AIPredictor:
             plt.tight_layout()
             chart_path = os.path.join(stock_dir, f'{self.ticker}_feature_importance.png')
             plt.savefig(chart_path)
+            plt.close()
             print(f"特征重要性图表已保存为: {chart_path}")
     
     def run_ai_analysis(self):

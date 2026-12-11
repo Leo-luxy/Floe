@@ -192,22 +192,32 @@ def extract_margin_data(df):
     margin_data['statistics'] = {}
     
     # 计算融资余额相关指标
-    if '融资余额' in df.columns:
+    if '融资余额' in df.columns and not df['融资余额'].empty:
         margin_balance = df['融资余额']
+        first_margin = margin_balance.iloc[0]
+        last_margin = margin_balance.iloc[-1]
         margin_data['statistics']['融资余额均值'] = margin_balance.mean()
         margin_data['statistics']['融资余额最大值'] = margin_balance.max()
         margin_data['statistics']['融资余额最小值'] = margin_balance.min()
-        margin_data['statistics']['融资余额变化'] = margin_balance.iloc[-1] - margin_balance.iloc[0]
-        margin_data['statistics']['融资余额变化率'] = (margin_balance.iloc[-1] - margin_balance.iloc[0]) / margin_balance.iloc[0] * 100
-    
+        margin_data['statistics']['融资余额变化'] = last_margin - first_margin
+        margin_data['statistics']['融资余额变化率'] = (
+            (last_margin - first_margin) / first_margin * 100
+            if pd.notna(first_margin) and first_margin != 0 else 0.0
+        )
+
     # 计算融券余额相关指标
-    if '融券余额' in df.columns:
+    if '融券余额' in df.columns and not df['融券余额'].empty:
         short_balance = df['融券余额']
+        first_short = short_balance.iloc[0]
+        last_short = short_balance.iloc[-1]
         margin_data['statistics']['融券余额均值'] = short_balance.mean()
         margin_data['statistics']['融券余额最大值'] = short_balance.max()
         margin_data['statistics']['融券余额最小值'] = short_balance.min()
-        margin_data['statistics']['融券余额变化'] = short_balance.iloc[-1] - short_balance.iloc[0]
-        margin_data['statistics']['融券余额变化率'] = (short_balance.iloc[-1] - short_balance.iloc[0]) / short_balance.iloc[0] * 100
+        margin_data['statistics']['融券余额变化'] = last_short - first_short
+        margin_data['statistics']['融券余额变化率'] = (
+            (last_short - first_short) / first_short * 100
+            if pd.notna(first_short) and first_short != 0 else 0.0
+        )
     
     # 计算融资融券总额
     if '融资融券余额' in df.columns:
@@ -496,39 +506,13 @@ def build_prompt(ticker, margin_data, company_info=None, price_data=None):
 
 def get_ai_analysis(prompt):
     """获取本地Ollama AI分析结果"""
-    try:
-        import ollama
-        
-        # 使用配置文件中的AI模型配置
-        model = AI_CONFIG['model']
-        temperature = AI_CONFIG['temperature']
-        max_tokens = AI_CONFIG['max_tokens']
-        
-        from user_settings import describe_ai_backend
-        print(f"正在请求 {describe_ai_backend(AI_CONFIG)}...")
-        # 配置Ollama客户端使用localhost
-        client = ollama.Client(host=AI_CONFIG['base_url'])
-        
-        response = client.chat(
-            model=model,
-            messages=[
-                {"role": "system", "content": "你是一位专业的量化投资分析师，擅长从融资融券数据角度分析股票的投资价值。"},
-                {"role": "user", "content": prompt}
-            ],
-            options={
-                "temperature": temperature,  # 降低随机性，提高准确性
-                "num_predict": max_tokens  # 足够的响应长度
-            }
-        )
-        
-        content = (response.get('message') or {}).get('content') or ''
-        if not str(content).strip():
-            raise RuntimeError("AI 返回内容为空")
-        return content
-    except Exception as e:
-        from user_settings import describe_ai_backend, format_ai_error_hint
-        print(f"调用 {describe_ai_backend(AI_CONFIG)} 时出错: {str(e)}")
-        return format_ai_error_hint(AI_CONFIG, e)
+    from llm_client import safe_get_ai_analysis
+    return safe_get_ai_analysis(
+        prompt,
+        ai_config=AI_CONFIG,
+        system_prompt="你是一位专业的量化投资分析师，擅长从融资融券数据角度分析股票的投资价值。",
+        require_non_empty=True,
+    )
 
 def save_prompt(ticker, prompt):
     """保存提示词到本地文件"""

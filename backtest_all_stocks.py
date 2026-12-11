@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import hashlib
 import os
 from datetime import datetime
 
@@ -117,11 +116,6 @@ def source_manifest(stocks, asof):
     return manifest
 
 
-def _file_sha256(path):
-    with open(path, 'rb') as stream:
-        return hashlib.sha256(stream.read()).hexdigest()
-
-
 def write_report_meta(path, kind, mode, asof, stocks, failures=None, expected_manifest=None, actual_params=None):
     failures = list(failures or [])
     manifest = {}
@@ -137,7 +131,7 @@ def write_report_meta(path, kind, mode, asof, stocks, failures=None, expected_ma
                 params=params, params_sha1=backtest_artifacts.params_fingerprint(params),
                 source_manifest=manifest, tickers=sorted(stocks), valid=valid, void=not valid,
                 status='completed' if valid else 'failed', failures=failures,
-                generated_at=datetime.now().isoformat(), report_sha256=_file_sha256(path))
+                generated_at=datetime.now().isoformat(), report_sha256=backtest_artifacts.file_sha256(path))
     meta_path = backtest_artifacts.meta_path(path)
     with open(meta_path + '.tmp', 'w', encoding='utf-8') as stream:
         json.dump(meta, stream, ensure_ascii=False, indent=2)
@@ -158,7 +152,7 @@ def validate_report_file(path, kind, mode, asof, stocks):
             meta.get('tickers') == sorted(stocks) and bool(stocks) and
             meta.get('params') == params and
             meta.get('params_sha1') == backtest_artifacts.params_fingerprint(params) and
-            meta.get('report_sha256') == _file_sha256(path)):
+            meta.get('report_sha256') == backtest_artifacts.file_sha256(path)):
         raise MonitorDataError('报告身份、参数、状态或内容校验失败，请重跑回测')
     if meta.get('source_manifest') != source_manifest(stocks, asof):
         raise MonitorDataError('报告源版本不匹配，请重跑回测')
@@ -642,32 +636,46 @@ def generate_monitor_report(stocks, mode='full', asof=None, write_file=True, fai
         timestamp = datetime.now().strftime('%Y%m%d')
         # 文件名带策略，避免 full / simple 同一天互相覆盖
         monitor_file = os.path.join(DATA_DIR, f"monitor_report_{mode}_{timestamp}.md")
-        with open(monitor_file, 'w', encoding='utf-8') as f:
-            f.write("# 📡 实时监控报告\n\n")
-            f.write(f"> 生成时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n\n")
-            f.write(f"> 策略: {mode}｜期望行情截止: {asof}\n\n")
+        lines = [
+            "# 📡 实时监控报告\n\n",
+            f"> 生成时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n\n",
+            f"> 策略: {mode}｜期望行情截止: {asof}\n\n",
+        ]
 
-            for status in MONITOR_STATUSES:
-                rows = buckets[status]
-                f.write(f"## {status}（{len(rows)}只）\n\n")
-                if status == '观望':
-                    f.write("| 股票代码 | 公司简称 | 状态 | 上次离场 | 离场类型 | 当前价 | ADX | 说明 |\n")
-                    f.write("| :--- | :--- | :--- | :--- | :--- | :---: | :---: | :--- |\n")
-                    for row in rows:
-                        f.write(f"| {row['ticker']} | {row['company_name']} | {row['status']} | "
-                                f"{row['last_exit_date'] or 'N/A'} | {row['last_exit_type'] or 'N/A'} | "
-                                f"{row['current_price']:.2f} | {row['ADX']:.2f} | {row['detail']} |\n")
-                else:
-                    f.write("| 股票代码 | 公司简称 | 状态 | 入场日期 | 入场价 | 当前价 | 收益(%) | ADX | 说明 |\n")
-                    f.write("| :--- | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :--- |\n")
-                    for row in rows:
-                        f.write(f"| {row['ticker']} | {row['company_name']} | {row['status']} | "
-                                f"{row['entry_date'] or 'N/A'} | {row['entry_price'] or 0:.2f} | "
-                                f"{row['current_price']:.2f} | {row['profit']:.2f} | {row['ADX']:.2f} | "
-                                f"{row['detail']} |\n")
-                f.write("\n")
+        for status in MONITOR_STATUSES:
+            rows = buckets[status]
+            lines.append(f"## {status}（{len(rows)}只）\n\n")
+            if status == '观望':
+                lines.append("| 股票代码 | 公司简称 | 状态 | 上次离场 | 离场类型 | 当前价 | ADX | 说明 |\n")
+                lines.append("| :--- | :--- | :--- | :--- | :--- | :---: | :---: | :--- |\n")
+                for row in rows:
+                    lines.append(
+                        f"| {row['ticker']} | {row['company_name']} | {row['status']} | "
+                        f"{row['last_exit_date'] or 'N/A'} | {row['last_exit_type'] or 'N/A'} | "
+                        f"{row['current_price']:.2f} | {row['ADX']:.2f} | {row['detail']} |\n"
+                    )
+            else:
+                lines.append("| 股票代码 | 公司简称 | 状态 | 入场日期 | 入场价 | 当前价 | 收益(%) | ADX | 说明 |\n")
+                lines.append("| :--- | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :--- |\n")
+                for row in rows:
+                    lines.append(
+                        f"| {row['ticker']} | {row['company_name']} | {row['status']} | "
+                        f"{row['entry_date'] or 'N/A'} | {row['entry_price'] or 0:.2f} | "
+                        f"{row['current_price']:.2f} | {row['profit']:.2f} | {row['ADX']:.2f} | "
+                        f"{row['detail']} |\n"
+                    )
+            lines.append("\n")
 
-            # 缺失明细保留在任务日志及元数据，不在监控正文重复列栏。
+        # 缺失明细保留在任务日志及元数据，不在监控正文重复列栏。
+        content = "".join(lines)
+        try:
+            import app_paths as _ap
+            _ap.atomic_write_text(monitor_file, content)
+        except Exception:
+            tmp_path = f"{monitor_file}.{os.getpid()}.tmp"
+            with open(tmp_path, 'w', encoding='utf-8') as f:
+                f.write(content)
+            os.replace(tmp_path, monitor_file)
 
         meta = write_report_meta(monitor_file, 'monitor', mode, asof, stocks, stale, input_manifest)
         if not meta['valid'] and not stale:
@@ -676,17 +684,6 @@ def generate_monitor_report(stocks, mode='full', asof=None, write_file=True, fai
 
     return {'可入场': buckets['可入场'], '持有': buckets['持有'],
             '观望': buckets['观望'], 'stale': stale, 'valid': bool(stocks) and not stale}
-
-
-def Glob(pattern, path):
-    """简单的glob实现"""
-    import fnmatch
-    matches = []
-    if os.path.exists(path):
-        for filename in os.listdir(path):
-            if fnmatch.fnmatch(filename, pattern):
-                matches.append(filename)
-    return matches
 
 
 def main(argv=None):

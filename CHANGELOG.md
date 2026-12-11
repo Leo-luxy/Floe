@@ -1,3 +1,45 @@
+# v2.4.0 — 跨平台应用内自动更新 · 全链路安全与并发加固 · 核心架构精简
+
+> 🚀 核心主题：**新增跨平台应用内版本检查与安全热更新体系，完成交易台账、自选池、脚本调度与前端渲染的全链路安全与并发加固，并系统收敛 LLM 调用与结构化分析底座**。
+
+---
+
+## 🆕 新增
+
+- **跨平台应用内自动更新与渠道感知（`updater.py`, `api/settings.py`, `templates/index.html`）**：
+  - 自动识别 macOS `.app`、Windows `.zip`、Linux `.AppImage`、npm CLI、Homebrew Cask 与源码部署模式，从 GitHub Releases 或国内加速镜像拉取最新版本与发布说明。
+  - 实现官方 `asset.digest` / `SHA256SUMS.txt` 与双独立镜像交叉验证，叠加本地 Mach-O / PE / ELF 原生可执行头校验（支持 Apple Silicon Rosetta 2 自动纠偏拉取原生 `arm64` 安装包）。
+  - 支持按 `job_id` 隔离下载取消与状态回写，使用独立外部守护脚本完成目录原子替换与平滑重启，并支持设置页「忽略此版本」与自定义镜像配置。
+
+---
+
+## 🛡️ 安全与稳定性加固
+
+- **配置解析、锁保护与输入校验（`app_paths.py`, `api/trading.py`, `api/watchlist.py`, `api/settings.py`, `floe_app.py`, `tushare_client.py`）**：
+  - 全仓移除不安全的 `exec()` / `eval()`，统一改用 AST 字面量安全解析（`parse_python_literal_assignment`），结合 `RLock` 互斥与原子写盘；损坏非空 `watchlist.py` 会自动生成 `.corrupt.<ts>.bak` 备份而不静默覆盖。
+  - `api/trading.py` 补全 `NaN`/布尔类型/非法日期格式拦截；`api/settings.py` 备份导入改为先全量内存校验再原子写入；`floe_app.py` 桌面通知改为 `osascript` `argv` 传参防注入；`tushare_client.py` 改为按 Token 序列复用 `TusharePool` 单例。
+- **子进程白名单、超时回收与前端 XSS 净化（`api/detailed.py`, `api/backtest.py`, `api/sector.py`, `api/stock_selection.py`, `templates/index.html`, `static/js/i18n.js`）**：
+  - `api/detailed.py` 为单步工具执行建立 `ALLOWED_SINGLE_PROGRAMS` 严格白名单与无 shell 子进程调用（600s 超时）；为回测、板块、选股任务补齐超时终止进程树（`terminate_process_tree`）及 `plt.close` 句柄释放。
+  - 前端新增离线 `DOMParser` HTML 净化器（`sanitizeHtml` / `safeMd`）接管全部 Markdown 报告渲染以阻断 XSS，补全轮询渲染 `escapeHtml` 与网络抖动退避重连，同时将 `i18n.js` 的 `MutationObserver` 改为增量翻译新增节点。
+
+---
+
+## ⚡ 架构精简与缺陷修复
+
+- **完整分析流水线去冗余与模块公共化（`api/common.py`, `check_data_updates.py`, `llm_client.py`, `Process/base_analyzer.py`, `collector_utils.py`）**：
+  - 完整分析流程改为前置 `check_data_updates.py --mode all --ensure-companions` 按需采集门禁，消除此前 13 步无条件重复拉取。
+  - 新建 `llm_client.py`、`Process/base_analyzer.py` 与 `collector_utils.py`，将 16 处 LLM 调用、4 个五维结构化分析器及 6 个采集器的增量合并写入统一收敛，同时移除 5 个零引用历史死脚本。
+- **隐蔽计算与边界容错修复（`utils.py`, `indicator_provenance.py`, `data_collector.py`, `intraday_15m.py`, `data_hub/providers/exchange.py`, `stocks_filter/step2_daily_basic.py`, `daily/*`, `shenwan_config/*`）**：
+  - 修复无 TA-Lib 纯 Python 路径 `plus_dm`/`minus_dm` 为 `ndarray` 导致 `.rolling()` 崩溃的缺陷；修复云端/本地 AI 模式切换后 `fallback_models` 未恢复、15m 行情异常未回退本地缓存、交易所两融全部失败误写 7 天免采集标记、融资融券首日为 0 除零及申万阈值遇 `None`/`NaN` 崩溃等边界隐患。
+
+---
+
+## ✅ 质量
+
+- 新增 `tests/test_auto_updater.py` 与 `tests/test_audit_hardening.py` 回归套件，全量单元测试扩充至 **398 项**（发布仓库运行 397 项通过，另 1 项因无本地 `data/` 目录条件跳过）；`npm` 安装器与 CLI 入口通过 `node --check` 语法校验。
+
+---
+
 # v2.3.1 — 过滤前复权行情停牌零值伪 K 线 · 本地历史自动自愈 · 选股指标失败明细透传
 
 > 🛠️ 核心主题：**修复部分股票在停牌期间被上游数据源混入零成交占位伪 K 线（`open/high/low=0`）导致选股计算技术指标落盘校验失败（退出码 1）的问题，并补齐本地历史自愈与增量写入前完整性校验**。

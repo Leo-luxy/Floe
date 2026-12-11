@@ -7,17 +7,18 @@
 GP_TUSHARE_TOKENS="主token,备用token" 中覆盖（逗号分隔，可写多个）。
 """
 import os
+import threading
 
 import tushare as ts
 
 # ==================== 配置 ====================
-PRIMARY_TOKEN = "YOUR_TUSHARE_TOKEN"      # 主 token（去 https://tushare.pro 个人主页获取）
-BACKUP_TOKENS = [
-    # 可选：填入其它账号的 token；主 token 命中频率超限时会自动切换
-]
+PRIMARY_TOKEN = 'YOUR_TUSHARE_TOKEN'      # 主 token（推荐在设置页或环境变量 GP_TUSHARE_TOKENS 配置）
+BACKUP_TOKENS = []                        # 备用 token 列表
 # =============================================
 
 PLACEHOLDER = 'YOUR_TUSHARE_TOKEN'
+_POOL_LOCK = threading.RLock()
+_POOLS_BY_TOKENS = {}
 
 
 def is_rate_limit(exc):
@@ -95,3 +96,14 @@ class TusharePool:
         if name.startswith('_'):
             raise AttributeError(name)
         return lambda *args, **kwargs: self._call(name, *args, **kwargs)
+
+
+def get_pro_pool(tokens=None) -> TusharePool:
+    """获取按 token 序列缓存的 TusharePool 单例，避免每次调用重复初始化 pro_api。"""
+    resolved = tuple(tokens) if tokens else tuple(resolve_tokens())
+    with _POOL_LOCK:
+        pool = _POOLS_BY_TOKENS.get(resolved)
+        if pool is None:
+            pool = TusharePool(tokens=list(resolved))
+            _POOLS_BY_TOKENS[resolved] = pool
+        return pool

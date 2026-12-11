@@ -51,6 +51,8 @@ def _spawn_sector_cmd(cmd: str):
     popen_extra = {}
     if os.name == 'nt':
         popen_extra['creationflags'] = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+    else:
+        popen_extra['start_new_session'] = True
     return subprocess.Popen(
         real_cmd, shell=True,
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -58,6 +60,66 @@ def _spawn_sector_cmd(cmd: str):
         cwd=run_cwd, env=env,
         **popen_extra,
     )
+
+
+def _run_sector_cmd_with_timeout(cmd: str, on_line=None, timeout_seconds: int = 600, messages=None) -> int:
+    """带超时保护执行板块子进程并逐行回调输出，超时返回 124 并终止整棵进程树。"""
+    process = _spawn_sector_cmd(cmd)
+    out_queue = queue.Queue()
+    reader_done = threading.Event()
+
+    def _reader():
+        try:
+            for line in _iter_sector_lines(process):
+                out_queue.put(line)
+        except Exception:
+            pass
+        finally:
+            reader_done.set()
+
+    reader_thread = threading.Thread(target=_reader, name='sector-stream-reader', daemon=True)
+    reader_thread.start()
+
+    deadline = time.monotonic() + float(timeout_seconds)
+    poll_fn = getattr(process, 'poll', None)
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            try:
+                import app_paths as _ap_kill
+                _ap_kill.terminate_process_tree(process)
+            except Exception:
+                try:
+                    process.kill()
+                except Exception:
+                    pass
+            try:
+                if process.stdout:
+                    process.stdout.close()
+            except Exception:
+                pass
+            if isinstance(messages, list):
+                messages.append(f'执行超时（超过 {int(timeout_seconds)} 秒），已终止板块子进程')
+            return 124
+
+        try:
+            line = out_queue.get(timeout=min(0.1, remaining))
+        except queue.Empty:
+            exited = (poll_fn() is not None) if callable(poll_fn) else reader_done.is_set()
+            if exited and reader_done.is_set() and out_queue.empty():
+                break
+            continue
+
+        if on_line:
+            on_line(line)
+
+    rc = process.wait()
+    try:
+        if process.stdout:
+            process.stdout.close()
+    except Exception:
+        pass
+    return rc
 
 
 def _iter_sector_lines(process):
@@ -223,10 +285,10 @@ def run_sector_task(task_id, task_type, params):
             if collect_type == 'industry':
                 cmd += ' --top 30'
 
-            process = _spawn_sector_cmd(cmd)
-
             progress = 10
-            for line in _iter_sector_lines(process):
+
+            def _on_collect_line(line):
+                nonlocal progress
                 if line.strip():
                     msg = line.strip()
                     messages.append(msg)
@@ -237,8 +299,8 @@ def run_sector_task(task_id, task_type, params):
                         'messages': messages.copy()
                     }
 
-            process.wait()
-            if process.returncode == 0:
+            rc = _run_sector_cmd_with_timeout(cmd, on_line=_on_collect_line, timeout_seconds=600, messages=messages)
+            if rc == 0:
                 messages.append('[2/2] 数据采集完成')
                 sector_task_status[task_id] = {
                     'status': 'completed', 'progress': 100,
@@ -248,7 +310,7 @@ def run_sector_task(task_id, task_type, params):
             else:
                 sector_task_status[task_id] = {
                     'status': 'failed', 'progress': 100,
-                    'messages': messages + [f'采集失败，返回码: {process.returncode}'],
+                    'messages': messages + [f'采集失败，返回码: {rc}'],
                 }
             return
 
@@ -277,10 +339,10 @@ def run_sector_task(task_id, task_type, params):
         if board_name:
             collect_cmd += f' --name "{board_name}"'
 
-        collect_process = _spawn_sector_cmd(collect_cmd)
-
         collect_progress = 5
-        for line in _iter_sector_lines(collect_process):
+
+        def _on_single_collect_line(line):
+            nonlocal collect_progress
             if line.strip():
                 msg = line.strip()
                 messages.append(msg)
@@ -291,11 +353,11 @@ def run_sector_task(task_id, task_type, params):
                     'messages': messages.copy()
                 }
 
-        collect_process.wait()
-        if collect_process.returncode != 0:
+        collect_rc = _run_sector_cmd_with_timeout(collect_cmd, on_line=_on_single_collect_line, timeout_seconds=600, messages=messages)
+        if collect_rc != 0:
             sector_task_status[task_id] = {
                 'status': 'failed', 'progress': 100,
-                'messages': messages + [f'数据采集失败，返回码: {collect_process.returncode}'],
+                'messages': messages + [f'数据采集失败，返回码: {collect_rc}'],
             }
             return
 
@@ -317,16 +379,17 @@ def run_sector_task(task_id, task_type, params):
             }
 
             broad_collect_cmd = 'python sector_data_collector.py --type broad_index --code sh000001 --name "上证指数"'
-            broad_process = _spawn_sector_cmd(broad_collect_cmd)
-            for line in _iter_sector_lines(broad_process):
+
+            def _on_broad_single_line(line):
                 if line.strip():
                     messages.append(line.strip())
                     sector_task_status[task_id] = {
                         'status': 'running', 'progress': 40,
                         'messages': messages.copy()
                     }
-            broad_process.wait()
-            if broad_process.returncode != 0:
+
+            broad_rc = _run_sector_cmd_with_timeout(broad_collect_cmd, on_line=_on_broad_single_line, timeout_seconds=600, messages=messages)
+            if broad_rc != 0:
                 # 非致命：大盘刷新失败不影响板块分析本身
                 messages.append('[数据准备] ⚠ 大盘指数数据刷新失败，对比部分将使用历史数据')
 
@@ -339,19 +402,20 @@ def run_sector_task(task_id, task_type, params):
             }
 
             broad_collect_cmd = 'python sector_data_collector.py --type broad_index'
-            broad_process = _spawn_sector_cmd(broad_collect_cmd)
-            for line in _iter_sector_lines(broad_process):
+
+            def _on_broad_all_line(line):
                 if line.strip():
                     messages.append(line.strip())
                     sector_task_status[task_id] = {
                         'status': 'running', 'progress': 42,
                         'messages': messages.copy()
                     }
-            broad_process.wait()
-            if broad_process.returncode != 0:
+
+            broad_rc = _run_sector_cmd_with_timeout(broad_collect_cmd, on_line=_on_broad_all_line, timeout_seconds=600, messages=messages)
+            if broad_rc != 0:
                 sector_task_status[task_id] = {
                     'status': 'failed', 'progress': 100,
-                    'messages': messages + [f'大盘指数数据采集失败，返回码: {broad_process.returncode}'],
+                    'messages': messages + [f'大盘指数数据采集失败，返回码: {broad_rc}'],
                 }
                 return
             messages.append('[数据准备] 大盘指数数据获取成功，开始分析...')
@@ -368,11 +432,11 @@ def run_sector_task(task_id, task_type, params):
         cmd_parts.append(f' --type {sector_type}')
         cmd = ' '.join(cmd_parts)
 
-        process = _spawn_sector_cmd(cmd)
-
         report_path = None
         progress = 45
-        for line in _iter_sector_lines(process):
+
+        def _on_analyze_line(line):
+            nonlocal report_path, progress
             if line.strip():
                 msg = line.strip()
                 messages.append(msg)
@@ -386,9 +450,10 @@ def run_sector_task(task_id, task_type, params):
                     'messages': messages.copy()
                 }
 
-        process.wait()
+        analyze_timeout = 1800 if analysis_mode == 'broad' else 600
+        analyze_rc = _run_sector_cmd_with_timeout(cmd, on_line=_on_analyze_line, timeout_seconds=analyze_timeout, messages=messages)
 
-        if process.returncode == 0:
+        if analyze_rc == 0:
             # 查找最新的报告文件
             if not report_path:
                 # 从输出中查找或搜索 reports 目录（递归）
@@ -410,7 +475,7 @@ def run_sector_task(task_id, task_type, params):
         else:
             sector_task_status[task_id] = {
                 'status': 'failed', 'progress': 100,
-                'messages': messages + [f'分析失败，返回码: {process.returncode}'],
+                'messages': messages + [f'分析失败，返回码: {analyze_rc}'],
             }
 
     except Exception as e:

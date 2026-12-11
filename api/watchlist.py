@@ -1,9 +1,12 @@
+from datetime import datetime
 from flask import Blueprint, request, jsonify
 import glob
 import json
 import os
 import re
+import shutil
 import sys
+import threading
 import urllib.request
 
 watchlist_bp = Blueprint('watchlist', __name__)
@@ -14,13 +17,17 @@ try:
     WATCHLIST_FILE = _ap.get_watchlist_file()
     DATA_DIR = _ap.get_data_dir()
 except Exception:
+    import app_paths as _ap
     WATCHLIST_FILE = os.path.join(PROJECT_ROOT, 'watchlist.py')
     DATA_DIR = os.path.join(PROJECT_ROOT, 'data')
+
+_watchlist_lock = threading.RLock()
+_corrupt_watchlist_files = set()
 
 
 def normalize_stock_code(stock_code):
     """标准化股票代码，自动添加市场后缀"""
-    stock_code = stock_code.strip().upper()
+    stock_code = str(stock_code or '').strip().upper()
     if re.fullmatch(r'\d{6}\.(SH|SZ|BJ)', stock_code):
         return stock_code
     digits = re.sub(r'\D', '', stock_code)
@@ -45,42 +52,58 @@ def resolve_stock_name(normalized_code, allow_remote=True):
 
 
 def load_watchlist():
-    """加载关注列表（直接执行 watchlist.py 文件避免跨目录缓存冲突）"""
-    if os.path.exists(WATCHLIST_FILE):
-        try:
-            ns = {}
-            with open(WATCHLIST_FILE, 'r', encoding='utf-8') as fh:
-                exec(fh.read(), ns)
-            if isinstance(ns.get('WATCHLIST'), list):
-                return list(ns['WATCHLIST'])
-        except Exception as e:
-            print(f"加载关注列表失败: {e}")
+    """安全解析关注列表文件（使用 AST 字面量校验，避免任意代码执行）。"""
+    with _watchlist_lock:
+        if os.path.exists(WATCHLIST_FILE):
+            target = os.path.abspath(WATCHLIST_FILE)
+            try:
+                with open(WATCHLIST_FILE, 'r', encoding='utf-8') as fh:
+                    raw_text = fh.read()
+                parsed = _ap.parse_python_literal_assignment(raw_text, 'WATCHLIST', list)
+                _corrupt_watchlist_files.discard(target)
+                return list(parsed)
+            except Exception as e:
+                print(f"加载关注列表失败: {e}")
+                try:
+                    if os.path.getsize(WATCHLIST_FILE) > 0:
+                        _corrupt_watchlist_files.add(target)
+                except OSError:
+                    pass
     return []
 
 
 def save_watchlist(watchlist_items):
-    """保存关注列表到文件，每行一只股票"""
-    lines = [
-        '# 关注股票列表',
-        '# 格式: [(\'股票代码\', \'股票名称\'), ...]',
-        '',
-        'WATCHLIST = ['
-    ]
+    """原子保存关注列表到文件，每行一只股票。"""
+    with _watchlist_lock:
+        target = os.path.abspath(WATCHLIST_FILE)
+        if target in _corrupt_watchlist_files and os.path.isfile(WATCHLIST_FILE):
+            bak_path = f"{WATCHLIST_FILE}.corrupt.{datetime.now().strftime('%Y%m%d_%H%M%S')}.bak"
+            try:
+                shutil.copy2(WATCHLIST_FILE, bak_path)
+            except OSError:
+                pass
+            _corrupt_watchlist_files.discard(target)
 
-    for i, item in enumerate(watchlist_items):
-        code = str(item[0]).replace("'", "")
-        name = str(item[1] if len(item) > 1 and item[1] else '').replace("'", "")
-        line = f"    ('{code}', '{name}')"
-        if i < len(watchlist_items) - 1:
-            line += ','
-        lines.append(line)
+        lines = [
+            '# 关注股票列表',
+            '# 格式: [(\'股票代码\', \'股票名称\'), ...]',
+            '',
+            'WATCHLIST = ['
+        ]
 
-    lines.append(']')
+        for i, item in enumerate(watchlist_items):
+            code = str(item[0])
+            name = str(item[1] if len(item) > 1 and item[1] else '')
+            line = f"    ({repr(code)}, {repr(name)})"
+            if i < len(watchlist_items) - 1:
+                line += ','
+            lines.append(line)
 
-    content = '\n'.join(lines) + '\n'
-    with open(WATCHLIST_FILE, 'w', encoding='utf-8') as f:
-        f.write(content)
-    return True
+        lines.append(']')
+
+        content = '\n'.join(lines) + '\n'
+        _ap.atomic_write_text(WATCHLIST_FILE, content, encoding='utf-8')
+        return True
 
 
 @watchlist_bp.route('/watchlist/get', methods=['GET'])

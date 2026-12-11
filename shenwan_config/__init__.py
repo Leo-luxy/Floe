@@ -42,7 +42,6 @@ from .shenwan_industry_thresholds import (
 __all__ = [
     # 根目录config.py中的配置
     'STOCK_TICKERS',
-    'TRADING_RECORDS',
     'HISTORY_DATE_RANGE',
     'AI_CONFIG',
     'STRATEGY_PROMPTS',

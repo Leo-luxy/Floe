@@ -609,34 +609,12 @@ def build_comprehensive_prompt(ticker, data):
 
 def get_ai_analysis(prompt):
     """获取本地Ollama AI分析结果"""
-    try:
-        import ollama
-        
-        model = AI_CONFIG['model']
-        temperature = AI_CONFIG['temperature']
-        max_tokens = AI_CONFIG['max_tokens']
-        
-        from user_settings import describe_ai_backend
-        print(f"正在请求 {describe_ai_backend(AI_CONFIG)}...")
-        client = ollama.Client(host=AI_CONFIG['base_url'])
-        
-        response = client.chat(
-            model=model,
-            messages=[
-                {"role": "system", "content": "你是一位专业的量化投资分析师，擅长从股东结构角度进行深度量化分析。"},
-                {"role": "user", "content": prompt}
-            ],
-            options={
-                "temperature": temperature,
-                "num_predict": max_tokens
-            }
-        )
-        
-        return response['message']['content']
-    except Exception as e:
-        from user_settings import describe_ai_backend, format_ai_error_hint
-        print(f"调用 {describe_ai_backend(AI_CONFIG)} 时出错: {str(e)}")
-        return format_ai_error_hint(AI_CONFIG, e)
+    from llm_client import safe_get_ai_analysis
+    return safe_get_ai_analysis(
+        prompt,
+        ai_config=AI_CONFIG,
+        system_prompt="你是一位专业的量化投资分析师，擅长从股东结构角度进行深度量化分析。",
+    )
 
 def save_analysis_result(ticker, analysis_content, data):
     """保存分析结果"""

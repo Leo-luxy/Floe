@@ -100,11 +100,12 @@ def pending_stop_fill_price(open_p, low_p, high_p, slippage=PENDING_STOP_SLIPPAG
 
 
 class TrendFollowingStrategy:
-    def __init__(self, ticker, mode='full', params=None):
+    def __init__(self, ticker, mode='full', params=None, data_dir=None):
         if mode not in ('full', 'simple'):
             raise ValueError(f"未知的策略模式: {mode!r}，可选: ('full', 'simple')")
         self.ticker = ticker
         self.mode = mode
+        self.data_dir = data_dir if data_dir is not None else DATA_DIR
         self.data = None
         self.trades = []
         self.initial_capital = 1000000.0
@@ -119,12 +120,12 @@ class TrendFollowingStrategy:
 
     # ---- 数据加载 ----
     def load_data(self):
-        indicators_file = os.path.join(DATA_DIR, self.ticker, f"{self.ticker}_indicators.csv")
+        indicators_file = os.path.join(self.data_dir, self.ticker, f"{self.ticker}_indicators.csv")
         if not os.path.exists(indicators_file):
             print(f"错误：未找到 {self.ticker} 的指标文件")
             return False
         try:
-            meta = validate_indicators(self.ticker, data_dir=DATA_DIR)
+            meta = validate_indicators(self.ticker, data_dir=self.data_dir)
             self.input_manifest = {key: meta[key] for key in
                                    ('source_sha256', 'indicators_sha256', 'calculator_version', 'data_asof')}
             self.data = pd.read_csv(indicators_file, float_precision='round_trip')
@@ -158,12 +159,6 @@ class TrendFollowingStrategy:
         if self.mode == 'full':
             df['MA10_slope'] = (df['MA10'] / df['MA10'].shift(5) - 1)
             df['MA5_MA60_diff'] = (df['MA5'] - df['MA60']) / df['MA60']
-
-        self._calculate_swing_lows()
-
-    def _calculate_swing_lows(self):
-        self.data['swing_low'] = self.data['low'].rolling(20, min_periods=1).min().shift(1)
-        self.data['swing_low'] = self.data['swing_low'].ffill()
 
     # ---- 信号生成 ----
     def _generate_signals(self):
@@ -463,7 +458,7 @@ class TrendFollowingStrategy:
         # 真实文件输入必须仍是加载时那一版，运行期间变化则不发布旧结果。
         manifest = self.input_manifest
         if manifest is not None:
-            current = backtest_artifacts.source_manifest(self.ticker, DATA_DIR)
+            current = backtest_artifacts.source_manifest(self.ticker, self.data_dir)
             if current != manifest:
                 raise IndicatorProvenanceError('回测期间行情/指标输入改变，请重跑')
         data_fingerprint = self.input_fingerprint or backtest_artifacts.fingerprint_frame(self.data)
@@ -547,6 +542,7 @@ class TrendFollowingStrategy:
                 if not meta['valid']:
                     raise IndicatorProvenanceError('绘图期间源数据改变，图表已作废')
             print(f"图表已保存到: {save_path}")
+            plt.close(fig)
         else:
             plt.show()
         return fig

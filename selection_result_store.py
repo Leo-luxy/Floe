@@ -79,7 +79,7 @@ def archive_daily(output_path, status):
     for name, data in ((f'final_holdings.{run_id}.csv', payload),
                        (f'status.{run_id}.json',
                         json.dumps(dict(status), ensure_ascii=False, indent=2).encode('utf-8'))):
-        tmp = os.path.join(target, name + '.tmp')
+        tmp = os.path.join(target, f"{name}.{uuid.uuid4().hex[:8]}.tmp")
         with open(tmp, 'wb') as fh:
             fh.write(data)
         os.replace(tmp, os.path.join(target, name))
@@ -88,7 +88,7 @@ def archive_daily(output_path, status):
                           (f'status.{run_id}.json', 'status.json')):
         src = os.path.join(target, source)
         dst = os.path.join(target, fixed)
-        tmp = dst + '.tmp'
+        tmp = f"{dst}.{uuid.uuid4().hex[:8]}.tmp"
         with open(src, 'rb') as fh, open(tmp, 'wb') as out:
             out.write(fh.read())
         os.replace(tmp, dst)
@@ -199,7 +199,7 @@ def backfill_legacy(output_path):
                   finished_at=datetime.now().isoformat(timespec='seconds'))
     for name, data in (('final_holdings.csv', payload),
                        ('status.json', json.dumps(status, ensure_ascii=False, indent=2).encode('utf-8'))):
-        tmp = os.path.join(target, name + '.tmp')
+        tmp = os.path.join(target, f"{name}.{uuid.uuid4().hex[:8]}.tmp")
         with open(tmp, 'wb') as fh:
             fh.write(data)
         os.replace(tmp, os.path.join(target, name))

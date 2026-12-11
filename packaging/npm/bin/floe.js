@@ -30,8 +30,13 @@ async function main() {
       env,
     });
 
-    child.on('exit', (code) => {
-      process.exit(code === null ? 0 : code);
+    child.on('error', (err) => {
+      console.error(`\n[Floe] 启动桌面运行包失败: ${err.message}`);
+      process.exit(1);
+    });
+
+    child.on('exit', (code, signal) => {
+      process.exit(code !== null ? code : (signal ? 1 : 0));
     });
   } catch (err) {
     console.error(`\n[Floe] 启动或下载预编译运行包失败: ${err.message}`);

@@ -17,6 +17,7 @@ import version as _floe_ver
 
 # 严禁打入发布包的私密/本地缓存文件黑名单
 EXCLUDED_ROOT_PY = {
+    'config.py',
     'trading_records.py',
     'watchlist.py',
 }
@@ -29,19 +30,20 @@ datas = [
 
 # 收集根目录与子目录业务 .py 脚本（供冻结态 --run-script 动态调度执行）
 root_py_files = glob.glob(os.path.join(PROJECT_ROOT, '*.py'))
-has_config_py = any(os.path.basename(p) == 'config.py' for p in root_py_files)
 for py_file in root_py_files:
     bname = os.path.basename(py_file)
     if bname not in EXCLUDED_ROOT_PY:
         datas.append((py_file, '.'))
-if not has_config_py:
-    # 干净构建环境未带 config.py 时，确保把 config.example.py 自动打包为 config.py 兜底
-    cfg_ex_path = os.path.join(PROJECT_ROOT, 'config.example.py')
-    if os.path.isfile(cfg_ex_path):
-        import shutil as _spec_shutil
-        cfg_gen_path = os.path.join(PROJECT_ROOT, 'config.py')
-        _spec_shutil.copyfile(cfg_ex_path, cfg_gen_path)
-        datas.append((cfg_gen_path, '.'))
+# 始终使用 config.example.py 复制到临时构建目录生成干净的 config.py，避免泄露开发机配置或污染源码树
+cfg_ex_path = os.path.join(PROJECT_ROOT, 'config.example.py')
+if os.path.isfile(cfg_ex_path):
+    import shutil as _spec_shutil
+    import tempfile as _spec_tempfile
+    _spec_cfg_dir = globals().get('workpath') or _spec_tempfile.mkdtemp(prefix='floe_spec_cfg_')
+    os.makedirs(_spec_cfg_dir, exist_ok=True)
+    cfg_gen_path = os.path.join(_spec_cfg_dir, 'config.py')
+    _spec_shutil.copyfile(cfg_ex_path, cfg_gen_path)
+    datas.append((cfg_gen_path, '.'))
 
 for subdir in ('api', 'Process', 'daily', 'weekly', 'shenwan_config', 'data_hub', os.path.join('data_hub', 'providers')):
     src_dir = os.path.join(PROJECT_ROOT, subdir)
@@ -95,6 +97,9 @@ hiddenimports = [
     'PIL',
     'py_mini_racer',
     'stock_name_store',
+    'updater',
+    'llm_client',
+    'collector_utils',
 ]
 
 try:

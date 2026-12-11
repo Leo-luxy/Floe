@@ -49,7 +49,7 @@ qualified = df.copy()
 print(f"初始股票数量: {len(qualified)}")
 
 qualified = qualified[qualified['收盘价'] >= 3].copy()
-print(f"条件1 - 收盘价 >= 6元: {len(qualified)}")
+print(f"条件1 - 收盘价 >= 3元: {len(qualified)}")
 
 qualified = qualified[qualified['成交额(千元)'] >= 150000].copy()  # 1.5 亿元
 print(f"条件2 - 成交额 >= 1.5亿元: {len(qualified)}")

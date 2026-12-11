@@ -39,9 +39,9 @@ def quick_analyze():
             long   → 均衡视角，多空兼顾
     """
     data = request.json or {}
-    stock_code = data.get('stock_code', '').strip()
-    task_type = data.get('task_type', 'daily')
-    strategy_mode = data.get('strategy_mode', 'short')
+    stock_code = str(data.get('stock_code') or '').strip()
+    task_type = str(data.get('task_type') or 'daily').strip()
+    strategy_mode = str(data.get('strategy_mode') or 'short').strip()
 
     if task_type != 'daily':
         return jsonify({

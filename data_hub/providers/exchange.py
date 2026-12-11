@@ -37,6 +37,8 @@ def fetch_stock_margin_exchange(
         sd_dt = ed_dt - timedelta(days=max_days * 2)
 
     all_rows = []
+    any_succeeded = False
+    last_exc = None
     cur = sd_dt
     step_count = 0
     while cur <= ed_dt and step_count < max_days:
@@ -46,6 +48,7 @@ def fetch_stock_margin_exchange(
             try:
                 if exch == "sh":
                     df = call_akshare(ak.stock_margin_detail_sse, date=d_str)
+                    any_succeeded = True
                     if df is not None and not df.empty and "标的证券代码" in df.columns:
                         sub = df[df["标的证券代码"].astype(str).str.zfill(6) == code]
                         if not sub.empty:
@@ -64,6 +67,7 @@ def fetch_stock_margin_exchange(
                             all_rows.append(sub)
                 else:
                     df = call_akshare(ak.stock_margin_detail_szse, date=d_str)
+                    any_succeeded = True
                     if df is not None and not df.empty and "证券代码" in df.columns:
                         sub = df[df["证券代码"].astype(str).str.zfill(6) == code].copy()
                         if not sub.empty:
@@ -74,12 +78,14 @@ def fetch_stock_margin_exchange(
                                 )
                             sub["date"] = d_str
                             all_rows.append(sub)
-            except Exception:
-                pass
+            except Exception as exc:
+                last_exc = exc
         cur += timedelta(days=1)
 
     cols = ["证券代码", "证券简称", "融资买入额", "融资余额", "融券卖出量", "融券余量", "融券余额", "融资融券余额", "date"]
     if not all_rows:
+        if not any_succeeded and last_exc is not None:
+            raise last_exc
         return pd.DataFrame(columns=cols)
     merged = pd.concat(all_rows, ignore_index=True)
     for c in cols:

@@ -5,7 +5,6 @@
 """
 
 import argparse
-import csv
 import os
 import sys
 
@@ -25,40 +24,17 @@ except ImportError:
     DATA_DIR = "./data"
 
 import data_hub
+from collector_utils import merge_save_csv
 
 
 def save_to_csv(file_path, data, fieldnames, id_field):
     """安全合并写入 CSV 文件并按 id_field 去重。"""
-    if not data:
-        return
-    os.makedirs(os.path.dirname(os.path.abspath(file_path)), exist_ok=True)
-    existing_data = []
-    if os.path.exists(file_path) and os.path.getsize(file_path) > 0:
-        try:
-            with open(file_path, "r", encoding="utf-8-sig") as f:
-                existing_data = list(csv.DictReader(f))
-        except Exception:
-            existing_data = []
-
-    seen = set()
-    merged = []
-    for row in existing_data + list(data):
-        key = (str(row.get("REPORT_DATE", "")), str(row.get(id_field, "")))
-        if key in seen:
-            continue
-        seen.add(key)
-        merged.append(row)
-
-    all_fieldnames = list(fieldnames)
-    for row in merged:
-        for key in row.keys():
-            if key not in all_fieldnames:
-                all_fieldnames.append(key)
-
-    with open(file_path, "w", encoding="utf-8-sig", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=all_fieldnames)
-        writer.writeheader()
-        writer.writerows(merged)
+    merge_save_csv(
+        file_path,
+        data,
+        fieldnames,
+        lambda row: (str(row.get("REPORT_DATE", "")), str(row.get(id_field, ""))),
+    )
 
 
 def fetch_org_hold_detail(

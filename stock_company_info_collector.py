@@ -26,24 +26,7 @@ except Exception:
     apply_collector_socket_timeout = None
 
 import data_hub
-
-
-class DateEncoder(json.JSONEncoder):
-    """自定义JSON编码器，处理日期对象"""
-    def default(self, obj):
-        if isinstance(obj, (date, datetime)):
-            try:
-                return obj.strftime('%Y-%m-%d')
-            except:
-                return None
-        elif isinstance(obj, pd.Timestamp):
-            try:
-                if pd.isna(obj):
-                    return None
-                return obj.strftime('%Y-%m-%d')
-            except:
-                return None
-        return super().default(obj)
+from collector_utils import DateEncoder
 
 
 def load_existing_data(file_path):
@@ -74,12 +57,13 @@ def save_to_csv(file_path, data, fieldnames, id_field):
                     existing_data[row_id] = row
         except Exception as e:
             print(f"读取CSV文件失败: {e}")
-            # 如果读取失败，删除损坏的文件，重新创建
+            # 如果读取失败，先重命名备份损坏文件再重新创建，避免直接删除丢失历史
             try:
-                os.remove(file_path)
-                print(f"已删除损坏的文件: {file_path}")
+                bak_path = f"{file_path}.corrupt.{time.strftime('%Y%m%d_%H%M%S')}.bak"
+                os.replace(file_path, bak_path)
+                print(f"已将损坏的文件备份至: {bak_path}")
             except Exception as e2:
-                print(f"删除损坏文件失败: {e2}")
+                print(f"备份损坏文件失败: {e2}")
     
     # 去重并添加新数据
     new_data = []
@@ -148,7 +132,7 @@ def get_stock_company_info(ticker):
     
     # 解析股票代码
     code = ticker.split('.')[0]
-    market = 'sh' if ticker.endswith('.SH') else 'sz'
+    market = 'bj' if ticker.endswith('.BJ') else ('sh' if ticker.endswith('.SH') else 'sz')
     
     # 构建股票文件夹路径
     stock_dir = os.path.join(DATA_DIR, ticker)
@@ -458,20 +442,7 @@ def get_stock_company_info(ticker):
     with open(basic_info_path, 'w', encoding='utf-8') as f:
         json.dump(basic_info, f, ensure_ascii=False, indent=2, cls=DateEncoder)
     print(f"公司基本信息已保存到: {basic_info_path}")
-    
-    # 保存北向资金数据到north_holdings.csv（如果有）
-    if 'north_holdings' in company_info:
-        north_holdings = company_info['north_holdings']
-        if north_holdings:
-            north_holdings_path = os.path.join(stock_dir, f"{ticker}_north_holdings.csv")
-            # 为每条数据添加ticker
-            for item in north_holdings:
-                item['ticker'] = ticker
-            # 保存到CSV
-            if north_holdings:
-                fieldnames = ['ticker'] + list(north_holdings[0].keys())
-                save_to_csv(north_holdings_path, north_holdings, fieldnames, 'TRADE_DATE')
-    
+
     return company_info
 
 

@@ -15,9 +15,9 @@ from data_hub.providers import drop_suspended_zero_bars, normalize_ticker
 
 
 def _get_pool():
-    from tushare_client import TusharePool
+    from tushare_client import get_pro_pool
 
-    return TusharePool()
+    return get_pro_pool()
 
 
 def fetch_daily_all_date(trade_date: str, fields: Optional[str] = None) -> pd.DataFrame:

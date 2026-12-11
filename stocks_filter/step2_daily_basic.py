@@ -156,8 +156,11 @@ def main():
 
     try:
         df_basic = retry_on_proxy_error(pro.daily_basic, trade_date=trade_date, fields=fields)
-        df_basic['trade_date'] = df_basic['trade_date'].astype(str)
-        print(f"获取到 {len(df_basic)} 条基础指标记录")
+        if df_basic is not None and not df_basic.empty:
+            df_basic['trade_date'] = df_basic['trade_date'].astype(str)
+            print(f"获取到 {len(df_basic)} 条基础指标记录")
+        else:
+            print("获取到 0 条基础指标记录")
     except Exception as e:
         # 频率受限或免费账号积分不足（<2000 积分无 daily_basic 权限）时：
         # 1) 优先复用本地同一交易日的完整缓存；

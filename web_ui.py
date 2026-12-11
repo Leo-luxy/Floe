@@ -15,12 +15,19 @@ activate_runtime_paths()
 from net_guard import ensure_network_ready
 ensure_network_ready()
 
+import version as _floe_version
+
 _bundle_root = get_bundle_dir()
 app = Flask(
     __name__,
     template_folder=os.path.join(_bundle_root, 'templates'),
     static_folder=os.path.join(_bundle_root, 'static'),
 )
+
+
+@app.context_processor
+def inject_app_version():
+    return {'app_version': _floe_version.APP_VERSION}
 
 # 导入API模块
 from api.analysis import analysis_bp
@@ -49,7 +56,7 @@ app.register_blueprint(settings_bp, url_prefix='/api')
 @app.route('/')
 def index():
     # 前端是单页面，浏览器可能缓存旧 HTML/JS，导致改版后刷新仍看到旧界面。
-    response = make_response(render_template('index.html'))
+    response = make_response(render_template('index.html', app_version=_floe_version.APP_VERSION))
     response.headers['Cache-Control'] = 'no-store, must-revalidate'
     return response
 
@@ -124,6 +131,12 @@ if __name__ == '__main__':
         os.environ['_GP_ANA_ACTUAL_PORT'] = str(run_port)
         if run_port != preferred_port:
             print(f"⚠️  端口 {preferred_port} 已被占用或不可用，已自动切换至空闲端口：{run_port}")
+
+    try:
+        import updater
+        updater.register_runtime_context(mode='web', port=run_port, dev_flag=True)
+    except Exception:
+        pass
 
     # 项目按 Python 3.10/3.11 的依赖锁定（numpy 1.26 等）；用更高版本解释器起服务时，
     # 子进程会用同一个解释器跑指标/回测，容易踩依赖或数值口径差异，这里显式提示。

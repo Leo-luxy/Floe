@@ -45,7 +45,7 @@ def analyze():
         stock_code: 6位数字股票代码（必填）
     """
     data = request.json or {}
-    stock_code = data.get('stock_code', '').strip()
+    stock_code = str(data.get('stock_code') or '').strip()
 
     if not stock_code or len(stock_code) != 6 or not stock_code.isdigit():
         return jsonify({'success': False, 'message': '请输入6位数字的股票代码'})

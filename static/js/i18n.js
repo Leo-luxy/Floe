@@ -15,6 +15,21 @@
         '📋 查看更新内容': '📋 What\'s New',
         '▴ 收起更新内容': '▴ Hide Changelog',
         '🔄 检查新版本': '🔄 Check Updates',
+        '🔄 立即检查更新': '🔄 Check for Updates',
+        '前往 GitHub Releases ↗': 'Open GitHub Releases ↗',
+        '启动时自动检查新版本并弹窗提醒': 'Auto-check for updates on launch',
+        '自动检查更新开关': 'Auto Update Check',
+        '发现新版本': 'Update Available',
+        '稍后提醒': 'Remind Later',
+        '跳过此版本': 'Skip This Version',
+        '🚀 一键更新': '🚀 Update Now',
+        '取消下载': 'Cancel',
+        '🔄 重试一键更新': '🔄 Retry Update',
+        '🌐 浏览器手动下载': '🌐 Download in Browser',
+        '⚡ 立即重启更新': '⚡ Restart Now',
+        '暂停自动重启': 'Pause Countdown',
+        '等待任务完成后重启': 'Wait for Task',
+        '仍要立即强制重启': 'Force Restart Anyway',
         '项目主页': 'GitHub Repository',
         '前往主页 ↗': 'Open GitHub ↗',
         '联系邮箱': 'Contact Email',
@@ -417,6 +432,29 @@
         return false;
     }
 
+    function translateTextNode(node, isEn) {
+        if (!node || node.nodeType !== 3) return;
+        const parent = node.parentElement;
+        if (!parent || shouldSkipElement(parent)) return;
+        const val = node.nodeValue || '';
+        if (!val.trim()) return;
+
+        if (isEn) {
+            if (node.__origZh === undefined || (val !== node.__lastEn && val !== node.__origZh)) {
+                node.__origZh = val;
+            }
+            const enVal = translateStringToEn(node.__origZh);
+            if (enVal !== null && node.nodeValue !== enVal) {
+                node.__lastEn = enVal;
+                node.nodeValue = enVal;
+            }
+        } else {
+            if (node.__origZh !== undefined && node.nodeValue === node.__lastEn) {
+                node.nodeValue = node.__origZh;
+            }
+        }
+    }
+
     function processSubtree(root) {
         if (!root) return;
         const isEn = (currentLang === 'en-US');
@@ -439,26 +477,7 @@
         const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
         let node;
         while ((node = walker.nextNode())) {
-            const parent = node.parentElement;
-            if (!parent || shouldSkipElement(parent)) continue;
-            const val = node.nodeValue || '';
-            if (!val.trim()) continue;
-
-            if (isEn) {
-                // 若节点值已被 JS 动态更新为新的中文，同步刷新 __origZh
-                if (node.__origZh === undefined || (val !== node.__lastEn && val !== node.__origZh)) {
-                    node.__origZh = val;
-                }
-                const enVal = translateStringToEn(node.__origZh);
-                if (enVal !== null && node.nodeValue !== enVal) {
-                    node.__lastEn = enVal;
-                    node.nodeValue = enVal;
-                }
-            } else {
-                if (node.__origZh !== undefined && node.nodeValue === node.__lastEn) {
-                    node.nodeValue = node.__origZh;
-                }
-            }
+            translateTextNode(node, isEn);
         }
     }
 
@@ -494,9 +513,29 @@
 
     document.addEventListener('DOMContentLoaded', function () {
         window.wbApplyLanguage(currentLang);
-        const observer = new MutationObserver(function () {
-            if (currentLang === 'en-US') {
+        const observer = new MutationObserver(function (mutations) {
+            if (currentLang !== 'en-US') return;
+            const added = [];
+            for (const m of mutations) {
+                if (m.addedNodes && m.addedNodes.length) {
+                    for (const n of m.addedNodes) {
+                        added.push(n);
+                    }
+                }
+            }
+            if (!added.length) return;
+            if (added.length > 50) {
                 scheduleTranslate();
+                return;
+            }
+            for (const node of added) {
+                if (node.nodeType === 1) {
+                    if (!shouldSkipElement(node)) {
+                        processSubtree(node);
+                    }
+                } else if (node.nodeType === 3) {
+                    translateTextNode(node, true);
+                }
             }
         });
         observer.observe(document.body, {

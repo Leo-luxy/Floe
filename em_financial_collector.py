@@ -10,13 +10,13 @@ em_financial_collector.py
 4. 支持命令行参数指定股票代码
 """
 
-import requests
-import pandas as pd
 import os
 import sys
 import time
 from datetime import datetime
-from typing import Optional, Dict, Any
+from typing import Optional, Dict
+
+import pandas as pd
 
 # 添加项目根目录到Python路径
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
@@ -37,41 +37,6 @@ class EastmoneyFinancialCollector:
         
         # 确保股票目录存在
         os.makedirs(self.stock_dir, exist_ok=True)
-        
-        # API基础配置
-        self.base_url = "https://datacenter.eastmoney.com/securities/api/data"
-        self.headers = {
-            "Accept": "*/*",
-            "Origin": "https://emweb.securities.eastmoney.com",
-            "Referer": "https://emweb.securities.eastmoney.com/",
-            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15",
-            "Accept-Encoding": "gzip, deflate, br",
-            "Connection": "keep-alive"
-        }
-
-    def _make_request(self, url: str, params: Dict[str, Any], max_retries: int = 3) -> list:
-        """发送HTTP请求（统一委托 data_hub UnifiedTransport 控制超时、重试与代理协同）。"""
-        import data_hub
-        tx = data_hub.get_transport()
-        try:
-            data = tx.request_json(
-                url,
-                params=params,
-                headers=self.headers,
-                retries=max(0, int(max_retries) - 1),
-            )
-            if data is None:
-                return []
-            if "result" in data and isinstance(data["result"], dict) and "data" in data["result"]:
-                return data["result"]["data"] or []
-            if "data" in data:
-                return data["data"] or []
-            return []
-        except Exception as e:
-            print(f"请求失败: {e}")
-            return []
-        
-        return []
 
     def _load_existing_data(self, filename: str) -> Optional[pd.DataFrame]:
         """加载已存在的数据文件"""
@@ -148,152 +113,43 @@ class EastmoneyFinancialCollector:
                 return latest_date
         return None
 
-    def fetch_dupont_data(self) -> Optional[pd.DataFrame]:
-        """抓取杜邦分析数据"""
-        print(f"\n[{self.ticker}] 抓取杜邦分析数据...")
-        
-        filename = f"{self.ticker}_dupont_data.csv"
-        
-        # 检查本地数据文件
+    def _fetch_financial_kind(self, kind: str, filename: str, label: str) -> Optional[pd.DataFrame]:
+        """按类型增量抓取东方财富 F10 财务表。"""
+        print(f"\n[{self.ticker}] 抓取{label}...")
         latest_report_date = self._get_latest_report_date(filename)
-        current_date = datetime.now()
-        
         if latest_report_date:
-            # 计算时间差
-            quarter_diff = self._get_quarter_difference(latest_report_date, current_date)
+            quarter_diff = self._get_quarter_difference(latest_report_date, datetime.now())
             if quarter_diff < 1:
                 print(f"  数据为最新，最新报告日期: {latest_report_date.strftime('%Y-%m-%d')}")
                 return self._load_existing_data(filename)
-            else:
-                # 根据时间差决定 ps 值
-                ps = min(200, quarter_diff * 4)  # 每个季度最多 4 条记录
-                print(f"  数据需要更新，时间差: {quarter_diff} 个季度，设置 ps={ps}")
-        else:
-            # 文件不存在，设置 ps 为 200
-            ps = 200
-            print("  本地数据文件不存在，设置 ps=200")
-        
+
         import data_hub
-        records = data_hub.fetch("stock_em_financial", ticker=self.ticker, kind="dupont").to_dict(orient="records")
-        
-        if not records:
-            print("  未获取到杜邦分析数据")
+        fetched = data_hub.fetch("stock_em_financial", ticker=self.ticker, kind=kind)
+        if fetched is None or fetched.empty:
+            print(f"  未获取到{label}")
             return None
-        
-        df = pd.DataFrame(records)
-        
-        # 转换日期列
-        date_columns = ['REPORT_DATE', 'NOTICE_DATE', 'UPDATE_DATE']
-        for col in date_columns:
+
+        df = fetched.copy()
+        for col in ('REPORT_DATE', 'NOTICE_DATE', 'UPDATE_DATE'):
             if col in df.columns:
                 df[col] = pd.to_datetime(df[col])
-        
-        # 加载已有数据并合并
+
         existing_df = self._load_existing_data(filename)
         merged_df = self._merge_data(df, existing_df, 'REPORT_DATE')
-        
-        # 保存数据
         self._save_data(merged_df, filename)
-        
         return merged_df
+
+    def fetch_dupont_data(self) -> Optional[pd.DataFrame]:
+        """抓取杜邦分析数据"""
+        return self._fetch_financial_kind("dupont", f"{self.ticker}_dupont_data.csv", "杜邦分析数据")
 
     def fetch_growth_ratio_data(self) -> Optional[pd.DataFrame]:
         """抓取增长率数据"""
-        print(f"\n[{self.ticker}] 抓取增长率数据...")
-        
-        filename = f"{self.ticker}_growth_ratio_data.csv"
-        
-        # 检查本地数据文件
-        latest_report_date = self._get_latest_report_date(filename)
-        current_date = datetime.now()
-        
-        if latest_report_date:
-            # 计算时间差
-            quarter_diff = self._get_quarter_difference(latest_report_date, current_date)
-            if quarter_diff < 1:
-                print(f"  数据为最新，最新报告日期: {latest_report_date.strftime('%Y-%m-%d')}")
-                return self._load_existing_data(filename)
-            else:
-                # 根据时间差决定 pageSize 值
-                pageSize = min(200, quarter_diff * 8)  # 每个季度最多 8 条记录（同比和环比）
-                print(f"  数据需要更新，时间差: {quarter_diff} 个季度，设置 pageSize={pageSize}")
-        else:
-            # 文件不存在，设置 pageSize 为 200
-            pageSize = 200
-            print("  本地数据文件不存在，设置 pageSize=200")
-        
-        import data_hub
-        records = data_hub.fetch("stock_em_financial", ticker=self.ticker, kind="growth").to_dict(orient="records")
-        
-        if not records:
-            print("  未获取到增长率数据")
-            return None
-        
-        df = pd.DataFrame(records)
-        
-        # 转换日期列
-        date_columns = ['REPORT_DATE', 'NOTICE_DATE', 'UPDATE_DATE']
-        for col in date_columns:
-            if col in df.columns:
-                df[col] = pd.to_datetime(df[col])
-        
-        # 加载已有数据并合并
-        existing_df = self._load_existing_data(filename)
-        merged_df = self._merge_data(df, existing_df, 'REPORT_DATE')
-        
-        # 保存数据
-        self._save_data(merged_df, filename)
-        
-        return merged_df
+        return self._fetch_financial_kind("growth", f"{self.ticker}_growth_ratio_data.csv", "增长率数据")
 
     def fetch_main_financial_data(self) -> Optional[pd.DataFrame]:
         """抓取主要财务指标数据"""
-        print(f"\n[{self.ticker}] 抓取主要财务指标数据...")
-        
-        filename = f"{self.ticker}_main_financial_data.csv"
-        
-        # 检查本地数据文件
-        latest_report_date = self._get_latest_report_date(filename)
-        current_date = datetime.now()
-        
-        if latest_report_date:
-            # 计算时间差
-            quarter_diff = self._get_quarter_difference(latest_report_date, current_date)
-            if quarter_diff < 1:
-                print(f"  数据为最新，最新报告日期: {latest_report_date.strftime('%Y-%m-%d')}")
-                return self._load_existing_data(filename)
-            else:
-                # 根据时间差决定 ps 值
-                ps = min(200, quarter_diff * 4)  # 每个季度最多 4 条记录
-                print(f"  数据需要更新，时间差: {quarter_diff} 个季度，设置 ps={ps}")
-        else:
-            # 文件不存在，设置 ps 为 200
-            ps = 200
-            print("  本地数据文件不存在，设置 ps=200")
-        
-        import data_hub
-        records = data_hub.fetch("stock_em_financial", ticker=self.ticker, kind="main").to_dict(orient="records")
-        
-        if not records:
-            print("  未获取到主要财务指标数据")
-            return None
-        
-        df = pd.DataFrame(records)
-        
-        # 转换日期列
-        date_columns = ['REPORT_DATE', 'NOTICE_DATE', 'UPDATE_DATE']
-        for col in date_columns:
-            if col in df.columns:
-                df[col] = pd.to_datetime(df[col])
-        
-        # 加载已有数据并合并
-        existing_df = self._load_existing_data(filename)
-        merged_df = self._merge_data(df, existing_df, 'REPORT_DATE')
-        
-        # 保存数据
-        self._save_data(merged_df, filename)
-        
-        return merged_df
+        return self._fetch_financial_kind("main", f"{self.ticker}_main_financial_data.csv", "主要财务指标数据")
 
     def fetch_all_data(self) -> Dict[str, Optional[pd.DataFrame]]:
         """抓取所有三类财务数据"""

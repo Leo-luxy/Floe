@@ -374,30 +374,39 @@ class TrendChannelAnalyzer:
     def calculate_metrics(self):
         """计算策略评估指标"""
         # 计算每日收益率
-        returns = np.diff(self.portfolio_value) / self.portfolio_value[:-1]
+        if len(self.portfolio_value) > 1:
+            pv = np.asarray(self.portfolio_value, dtype=float)
+            prev = np.where(pv[:-1] != 0, pv[:-1], np.nan)
+            returns = np.nan_to_num(np.diff(pv) / prev, nan=0.0)
+        else:
+            returns = np.array([], dtype=float)
         
         # 计算年化收益率
         num_trading_days = len(returns)
-        annual_return = (self.portfolio_value[-1] / self.initial_capital) ** (252 / num_trading_days) - 1
+        if num_trading_days > 0 and self.initial_capital > 0:
+            annual_return = (self.portfolio_value[-1] / self.initial_capital) ** (252 / num_trading_days) - 1
+        else:
+            annual_return = 0.0
         
         # 计算波动率
-        volatility = np.std(returns) * np.sqrt(252)
+        volatility = float(np.std(returns) * np.sqrt(252)) if num_trading_days > 0 else 0.0
         
         # 计算夏普比率（假设无风险利率为3%）
         risk_free_rate = 0.03
         sharpe_ratio = (annual_return - risk_free_rate) / volatility if volatility > 0 else 0
         
         # 计算最大回撤
-        portfolio_array = np.array(self.portfolio_value)
-        peak = portfolio_array[0]
-        max_drawdown = 0
+        portfolio_array = np.array(self.portfolio_value, dtype=float)
+        peak = portfolio_array[0] if len(portfolio_array) > 0 else 0.0
+        max_drawdown = 0.0
         
         for value in portfolio_array:
             if value > peak:
                 peak = value
-            drawdown = (peak - value) / peak
-            if drawdown > max_drawdown:
-                max_drawdown = drawdown
+            if peak > 0:
+                drawdown = (peak - value) / peak
+                if drawdown > max_drawdown:
+                    max_drawdown = drawdown
         
         # 计算胜率
         winning_trades = 0
@@ -491,6 +500,7 @@ class TrendChannelAnalyzer:
         plt.tight_layout()
         chart_path = os.path.join(stock_dir, f'{self.ticker}_trend_channel_results.png')
         plt.savefig(chart_path)
+        plt.close()
         print(f"趋势通道分析结果图表已保存为: {chart_path}")
     
     def save_signals(self):

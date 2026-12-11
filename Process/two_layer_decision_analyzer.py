@@ -475,34 +475,15 @@ class TwoLayerDecisionAnalyzer:
 
     def get_ai_analysis(self, prompt, ai_config):
         """调用已配置的 AI 后端（云端 API 或本地 Ollama）获取分析结果"""
-        try:
-            import ollama
-            from user_settings import describe_ai_backend, format_ai_error_hint
-
-            model = ai_config.get('model', 'qwen3.5:35b')
-            temperature = ai_config.get('temperature', 0.3)
-            max_tokens = ai_config.get('max_tokens', 4000)
-
-            print(f"正在请求 {describe_ai_backend(ai_config)}...")
-            client = ollama.Client(host=ai_config.get('base_url', 'http://localhost:11434'))
-
-            response = client.chat(
-                model=model,
-                messages=[
-                    {"role": "system", "content": "你是一位专业的金融分析师，擅长股票分析和投资建议。请用中文回复。"},
-                    {"role": "user", "content": prompt}
-                ],
-                options={
-                    "temperature": temperature,
-                    "num_predict": max_tokens
-                }
-            )
-
-            return response['message']['content']
-        except Exception as e:
-            from user_settings import describe_ai_backend, format_ai_error_hint
-            print(f"调用 {describe_ai_backend(ai_config)} 时出错: {str(e)}")
-            return format_ai_error_hint(ai_config, e)
+        from llm_client import safe_get_ai_analysis
+        return safe_get_ai_analysis(
+            prompt,
+            ai_config=ai_config,
+            system_prompt="你是一位专业的金融分析师，擅长股票分析和投资建议。请用中文回复。",
+            model=ai_config.get('model', 'qwen3.5:35b'),
+            temperature=ai_config.get('temperature', 0.3),
+            num_predict=ai_config.get('max_tokens', 4000),
+        )
 
     def save_first_prompt(self):
         """保存第一层提示词（调用LLM前）"""

@@ -48,18 +48,6 @@ def get_stock_ex_dividend_data(ticker):
         return None
 
 
-def get_stock_b龙虎榜_data(ticker):
-    """获取龙虎榜数据（保留接口兼容）。"""
-    print(f"跳过 {ticker} 龙虎榜独立抓取（如需扩展请在 data_hub 注册能力）")
-    return None
-
-
-def get_stock_insider_trading_data(ticker):
-    """获取高管增减持数据（保留接口兼容）。"""
-    print(f"跳过 {ticker} 高管增减持独立抓取（如需扩展请在 data_hub 注册能力）")
-    return None
-
-
 def get_stock_业绩预告_data(ticker):
     """获取机构盈利预测（东方财富全市场共享缓存 + 同花顺单股接口）。"""
     print(f"正在获取 {ticker} 盈利预测数据...")

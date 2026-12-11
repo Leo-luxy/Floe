@@ -15,8 +15,10 @@
 #      %LOCALAPPDATA%\Floe 及可执行程序同级目录 Floe_Data（便携绿色模式），并同步收拢不可写的
 #      TEMP / MPLCONFIGDIR / WEBVIEW2_USER_DATA_FOLDER，确保零配置免管理员稳定启动。
 
+import ast
 import os
 import shlex
+import signal
 import ssl
 import sys
 import tempfile
@@ -570,6 +572,87 @@ def subprocess_env() -> dict:
         parts = [user_dir, bundle_dir] + ([existing_pp] if existing_pp else [])
         env['PYTHONPATH'] = os.pathsep.join(parts)
     return env
+
+
+def atomic_write_text(path: str, content: str, encoding: str = 'utf-8') -> None:
+    """使用同目录临时文件 + os.replace 原子写入文本文件。"""
+    target = os.path.abspath(path)
+    parent = os.path.dirname(target)
+    os.makedirs(parent, exist_ok=True)
+    base = os.path.basename(target)
+    tmp_path = os.path.join(parent, f'.{base}.{uuid.uuid4().hex[:8]}.tmp')
+    try:
+        with open(tmp_path, 'w', encoding=encoding) as fh:
+            fh.write(content)
+            fh.flush()
+        os.replace(tmp_path, target)
+    finally:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+
+
+def parse_python_literal_assignment(source_text: str, expected_var: str, expected_type):
+    """使用 AST 严格解析仅包含单个纯字面量赋值的 .py 数据文件，杜绝任意代码执行。"""
+    tree = ast.parse(source_text, mode='exec')
+    found = False
+    parsed_val = None
+    for idx, node in enumerate(tree.body):
+        if (
+            idx == 0
+            and isinstance(node, ast.Expr)
+            and isinstance(node.value, ast.Constant)
+            and isinstance(node.value.value, str)
+        ):
+            continue
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            if node.targets[0].id != expected_var:
+                raise ValueError(f'不允许的变量名：{node.targets[0].id}')
+            val = ast.literal_eval(node.value)
+            if not isinstance(val, expected_type):
+                raise ValueError(f'{expected_var} 类型不合法')
+            parsed_val = val
+            found = True
+        else:
+            raise ValueError('数据文件包含非纯字面量赋值语句，已拒绝解析')
+    if not found:
+        raise ValueError(f'数据文件缺少 {expected_var} 定义')
+    return parsed_val
+
+
+def terminate_process_tree(process) -> None:
+    """终止子进程及其派生的整棵进程树（Windows 用 taskkill /T，POSIX 用进程组）。"""
+    if process is None:
+        return
+    try:
+        if os.name == 'nt':
+            import subprocess as _sp
+            _sp.run(
+                ['taskkill', '/F', '/T', '/PID', str(process.pid)],
+                stdout=_sp.DEVNULL,
+                stderr=_sp.DEVNULL,
+                timeout=15,
+            )
+        else:
+            try:
+                pgid = os.getpgid(process.pid)
+                if pgid == process.pid:
+                    os.killpg(pgid, signal.SIGKILL)
+                else:
+                    process.kill()
+            except Exception:
+                process.kill()
+    except Exception:
+        try:
+            process.kill()
+        except Exception:
+            pass
+    try:
+        process.wait(timeout=5)
+    except Exception:
+        pass
 
 
 ensure_utf8_stdio()

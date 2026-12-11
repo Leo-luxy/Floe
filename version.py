@@ -6,7 +6,7 @@ APP_SLOGAN_ZH = "适合中国宝宝体质的 A 股选股软件"
 APP_SLOGAN_EN = "A-Share Screener Tailored for CN Investors"
 APP_DISPLAY_ZH = f"{APP_NAME} · {APP_SLOGAN_ZH}"
 APP_DISPLAY_EN = f"{APP_NAME} · {APP_SLOGAN_EN}"
-APP_VERSION = "2.3.1"
+APP_VERSION = "2.4.0"
 AUTHOR_EMAIL = "luleo856@gmail.com"
 
 GITHUB_REPO = "Leo-luxy/Floe"
@@ -19,12 +19,12 @@ HOMEBREW_TAP = "Leo-luxy/tap"
 HOMEBREW_CASK = "floe"
 NPM_PACKAGE = "@leo-luxy/floe"
 
-RELEASE_CHANGELOG_ZH = """### Floe v2.3.1 更新内容
-- **前复权日线停牌零值伪 K 线过滤（`data_hub/providers/`, `data_collector.py`）**：统一在四大前复权日线数据源（新浪、东方财富、腾讯、Tushare）及采集出口剔除停牌期间无成交且 OHLC 含零值的占位记录，解决部分曾停牌股票在选股计算技术指标落盘校验时触发退出码 1 失败的问题（有成交的真实异常价格仍严格拦截）。
-- **本地历史行情自动自愈与增量写入前校验（`data_collector.py`）**：增量更新时若检测到本地历史文件遗留停牌零值占位行，自动备份原文件至 `backup/qfq/` 并原子清理修复；新增行情写入前强制执行完整性校验，杜绝异常记录污染本地数据。
-- **批筛指标计算失败原因透传（`stocks_filter/batch_backtest_filter.py`）**：单股技术指标计算失败时附带子进程错误尾部摘要，便于在选股降级提示中直接定位具体原因。"""
+RELEASE_CHANGELOG_ZH = """### Floe v2.4.0 更新内容
+- **跨平台应用内自动更新与渠道识别（`updater.py`, `api/settings.py`, `templates/index.html`）**：支持 macOS `.app`、Windows `.zip`、Linux `.AppImage`、npm CLI、Homebrew Cask 与源码态自动识别；采用官方源或双独立镜像 SHA256 交叉校验、CPU 架构二进制头核验（含 Rosetta 2 自动纠偏为原生 `arm64`）、按 `job_id` 隔离下载取消及独立守护脚本平滑重启，支持「忽略此版本」与国内镜像加速。
+- **全链路安全、并发与子进程超时加固（`app_paths.py`, `api/*`, `data_collector.py`, `templates/index.html`）**：以 AST 字面量安全解析替代 `exec()` / `eval()`，结合线程锁、原子写入及损坏配置 `.corrupt.*.bak` 自动备份；单步脚本执行启用白名单无 shell 调用并补齐子进程树超时回收；前端新增离线 `DOMParser` HTML 净化器（`sanitizeHtml` / `safeMd`）消除 Markdown 渲染 XSS 隐患，同步优化 `i18n` 增量 DOM 监听性能。
+- **核心架构精简与隐藏缺陷修复（`llm_client.py`, `Process/base_analyzer.py`, `collector_utils.py`, `utils.py`, `check_data_updates.py`）**：完整分析流水线改由 `check_data_updates.py --mode all --ensure-companions` 门禁消除 13 步重复采集；统一收敛 16 处 LLM 调用、结构化分析器基类与增量 CSV 工具；修复无 TA-Lib 纯 Python 路径 ADX 计算崩溃、Tushare 连接池单例复用、AI 模式切换 `fallback_models` 恢复、15m 行情断网缓存回退及多处空表/零分母边界异常；回归测试扩充至 398 项。"""
 
-RELEASE_CHANGELOG_EN = """### Floe v2.3.1 Release Highlights
-- **Suspended Zero-Price Placeholder Bar Filtering (`data_hub/providers/`, `data_collector.py`)**: Automatically strips zero-volume non-positive OHLC placeholder bars returned during trading halts across all 4 forward-adjusted daily providers (Sina, EastMoney, Tencent, Tushare), preventing indicator provenance checks from failing with exit code 1 while preserving strict validation against genuine price corruption.
-- **Legacy Local QFQ Self-Healing & Pre-Append Validation (`data_collector.py`)**: Incremental updates now automatically back up and atomically clean legacy local QFQ files containing suspended zero-price placeholder rows, and validate newly fetched rows before appending.
-- **Actionable Batch Screening Indicator Error Details (`stocks_filter/batch_backtest_filter.py`)**: Surfaces subprocess error tails when single-stock indicator calculation fails during market screening."""
+RELEASE_CHANGELOG_EN = """### Floe v2.4.0 Release Highlights
+- **Cross-Platform In-App Auto-Updater (`updater.py`, `api/settings.py`, `templates/index.html`)**: Automatically detects macOS `.app`, Windows `.zip`, Linux `.AppImage`, npm CLI, Homebrew Cask, and source installs; verifies releases via official or dual-mirror cross-checked SHA256 digests and native executable binary headers (with Rosetta 2 auto-correction to `arm64`), isolates per-`job_id` cancellation, restarts cleanly via an external helper script, and supports skipping versions and mirror acceleration.
+- **End-to-End Security, Concurrency & Subprocess Hardening (`app_paths.py`, `api/*`, `data_collector.py`, `templates/index.html`)**: Replaces `exec()` / `eval()` with AST literal parsing (`parse_python_literal_assignment`) backed by thread locks, atomic writes, and `.corrupt.*.bak` backups; enforces an allowlisted shell-free runner for single-step tools and process-tree timeout cleanup; adds an offline `DOMParser` HTML sanitizer (`sanitizeHtml` / `safeMd`) against Markdown XSS plus incremental `i18n` mutation observation.
+- **Architecture Consolidation & Edge-Case Fixes (`llm_client.py`, `Process/base_analyzer.py`, `collector_utils.py`, `utils.py`, `check_data_updates.py`)**: Deduplicates full-analysis collection behind `check_data_updates.py --mode all --ensure-companions`; centralizes 16 LLM call sites, 4 `Process/` analyzer bases, and atomic CSV dedup helpers; fixes pure-Python ADX calculation, Tushare pool reuse, `fallback_models` restoration, 15m offline fallback, exchange margin error propagation, and zero-division guards; expands the test suite to 398 tests."""

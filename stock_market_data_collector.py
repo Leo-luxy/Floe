@@ -28,172 +28,124 @@ except Exception:
 from config import DATA_DIR, STOCK_TICKERS
 
 
-def get_stock_valuation_data(ticker):
-    """获取单个股票的估值数据"""
-    print(f"\n开始获取 {ticker} 的估值数据...")
-    
-    # 解析股票代码
-    code = ticker.split('.')[0]
-    
-    # 构建股票文件夹路径
-    stock_dir = os.path.join(DATA_DIR, ticker)
-    os.makedirs(stock_dir, exist_ok=True)
-    
-    # 构建输出文件路径
-    output_file = os.path.join(stock_dir, f"{ticker}_valuation.csv")
-    
-    # 检查本地是否已有数据
+def _market_prefix(ticker: str) -> str:
+    upper = str(ticker or '').strip().upper()
+    if upper.endswith('.SH'):
+        return 'sh'
+    if upper.endswith('.BJ'):
+        return 'bj'
+    return 'sz'
+
+
+def _atomic_write_df_csv(df: pd.DataFrame, output_file: str) -> None:
+    parent = os.path.dirname(os.path.abspath(output_file))
+    os.makedirs(parent, exist_ok=True)
+    tmp_path = os.path.join(parent, f".{os.path.basename(output_file)}.{os.getpid()}.tmp")
+    try:
+        df.to_csv(tmp_path, index=False, encoding='utf-8-sig')
+        os.replace(tmp_path, output_file)
+    finally:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+
+
+def _save_incremental_df(df: pd.DataFrame, output_file: str, label: str):
+    """按日期增量写入 CSV；若存在本地文件则严格对齐列顺序，列集合不兼容时原子合并覆写。"""
+    existing_df = None
     last_date = None
     if os.path.exists(output_file):
         try:
             existing_df = pd.read_csv(output_file)
             if not existing_df.empty:
-                # 尝试获取日期列
-                date_columns = [col for col in existing_df.columns if 'date' in col.lower() or '日期' in col]
-                if date_columns:
-                    date_col = date_columns[0]
-                    # 尝试解析日期
+                ex_date_cols = [col for col in existing_df.columns if 'date' in col.lower() or '日期' in col]
+                if ex_date_cols:
+                    ex_date_col = ex_date_cols[0]
                     try:
-                        existing_df[date_col] = pd.to_datetime(existing_df[date_col])
-                        last_date = existing_df[date_col].max()
-                        print(f"本地已有估值数据，最后日期: {last_date.strftime('%Y-%m-%d')}")
+                        parsed_ex = pd.to_datetime(existing_df[ex_date_col])
+                        last_date = parsed_ex.max()
+                        print(f"本地已有{label}数据，最后日期: {last_date.strftime('%Y-%m-%d')}")
                     except Exception as e:
                         print(f"解析日期时出错: {str(e)}")
                         last_date = None
         except Exception as e:
-            print(f"读取本地估值数据时出错: {str(e)}")
-    
+            print(f"读取本地{label}数据时出错: {str(e)}")
+            existing_df = None
+
+    date_columns = [col for col in df.columns if 'date' in col.lower() or '日期' in col]
+    if date_columns:
+        date_col = date_columns[0]
+        try:
+            df = df.copy()
+            df[date_col] = pd.to_datetime(df[date_col])
+            if last_date is not None:
+                new_data = df[df[date_col] > last_date].copy()
+                if not new_data.empty:
+                    existing_cols = list(existing_df.columns) if existing_df is not None else []
+                    if existing_cols and set(existing_cols).issubset(new_data.columns):
+                        new_data = new_data.reindex(columns=existing_cols)
+                        new_data.to_csv(output_file, mode='a', header=False, index=False, encoding='utf-8-sig')
+                    elif existing_df is not None and not existing_df.empty:
+                        merged = pd.concat([existing_df, new_data], ignore_index=True)
+                        _atomic_write_df_csv(merged, output_file)
+                    else:
+                        _atomic_write_df_csv(new_data, output_file)
+                    print(f"{label}数据已追加到: {output_file}")
+                    print(f"共追加 {len(new_data)} 条数据")
+                else:
+                    print(f"{label}数据已是最新，无需更新")
+                return df
+            _atomic_write_df_csv(df, output_file)
+            print(f"{label}数据已保存到: {output_file}")
+            print(f"共获取 {len(df)} 条数据")
+            return df
+        except Exception as e:
+            print(f"处理{label}数据日期时出错: {str(e)}")
+            _atomic_write_df_csv(df, output_file)
+            print(f"{label}数据已保存到: {output_file}")
+            print(f"共获取 {len(df)} 条数据")
+            return df
+
+    _atomic_write_df_csv(df, output_file)
+    print(f"{label}数据已保存到: {output_file}")
+    print(f"共获取 {len(df)} 条数据")
+    return df
+
+
+def _fetch_and_save_market_series(ticker: str, capability: str, suffix: str, label: str):
+    """统一通过 data_hub 拉取并增量保存个股估值或资金流数据。"""
+    print(f"\n开始获取 {ticker} 的{label}数据...")
+    _market_prefix(ticker)
+    stock_dir = os.path.join(DATA_DIR, ticker)
+    os.makedirs(stock_dir, exist_ok=True)
+    output_file = os.path.join(stock_dir, f"{ticker}_{suffix}.csv")
+
     try:
         import data_hub
-        # 统一经由 data_hub 获取估值指标（东财 -> 乐咕自动降级）
         try:
-            valuation_df = data_hub.fetch("stock_valuation", ticker=ticker)
-            if valuation_df is not None and not valuation_df.empty:
-                # 处理日期列
-                date_columns = [col for col in valuation_df.columns if 'date' in col.lower() or '日期' in col]
-                if date_columns:
-                    date_col = date_columns[0]
-                    try:
-                        valuation_df[date_col] = pd.to_datetime(valuation_df[date_col])
-                        
-                        # 如果有本地数据，只保留新数据
-                        if last_date:
-                            new_data = valuation_df[valuation_df[date_col] > last_date]
-                            if not new_data.empty:
-                                # 追加到现有文件
-                                new_data.to_csv(output_file, mode='a', header=False, index=False, encoding='utf-8-sig')
-                                print(f"估值数据已追加到: {output_file}")
-                                print(f"共追加 {len(new_data)} 条数据")
-                            else:
-                                print("估值数据已是最新，无需更新")
-                        else:
-                            # 首次保存
-                            valuation_df.to_csv(output_file, index=False, encoding='utf-8-sig')
-                            print(f"估值数据已保存到: {output_file}")
-                            print(f"共获取 {len(valuation_df)} 条数据")
-                    except Exception as e:
-                        print(f"处理估值数据日期时出错: {str(e)}")
-                        # 如果日期处理失败，直接覆盖保存
-                        valuation_df.to_csv(output_file, index=False, encoding='utf-8-sig')
-                        print(f"估值数据已保存到: {output_file}")
-                        print(f"共获取 {len(valuation_df)} 条数据")
-                else:
-                    # 没有日期列，直接覆盖保存
-                    valuation_df.to_csv(output_file, index=False, encoding='utf-8-sig')
-                    print(f"估值数据已保存到: {output_file}")
-                    print(f"共获取 {len(valuation_df)} 条数据")
-                return valuation_df
-            else:
-                print(f"未获取到 {ticker} 的估值数据")
-                return None
+            df = data_hub.fetch(capability, ticker=ticker)
         except Exception as e1:
-            print(f"使用 data_hub 获取估值指标失败（主备通道均不可用）: {str(e1)}")
+            print(f"使用 data_hub 获取{label}指标失败（主备通道均不可用）: {str(e1)}")
             return None
-    except Exception as e:
-        print(f"获取估值数据时出错: {str(e)}")
+        if df is not None and not df.empty:
+            return _save_incremental_df(df, output_file, label)
+        print(f"未获取到 {ticker} 的{label}数据")
         return None
+    except Exception as e:
+        print(f"获取{label}数据时出错: {str(e)}")
+        return None
+
+
+def get_stock_valuation_data(ticker):
+    """获取单个股票的估值数据"""
+    return _fetch_and_save_market_series(ticker, "stock_valuation", "valuation", "估值")
 
 
 def get_stock_fund_flow_data(ticker):
     """获取单个股票的资金流数据"""
-    print(f"\n开始获取 {ticker} 的资金流数据...")
-    
-    # 解析股票代码
-    code = ticker.split('.')[0]
-    market = 'sh' if ticker.endswith('.SH') else 'sz'
-    
-    # 构建股票文件夹路径
-    stock_dir = os.path.join(DATA_DIR, ticker)
-    os.makedirs(stock_dir, exist_ok=True)
-    
-    # 构建输出文件路径
-    output_file = os.path.join(stock_dir, f"{ticker}_fund_flow.csv")
-    
-    # 检查本地是否已有数据
-    last_date = None
-    if os.path.exists(output_file):
-        try:
-            existing_df = pd.read_csv(output_file)
-            if not existing_df.empty:
-                # 尝试获取日期列
-                date_columns = [col for col in existing_df.columns if 'date' in col.lower() or '日期' in col]
-                if date_columns:
-                    date_col = date_columns[0]
-                    # 尝试解析日期
-                    try:
-                        existing_df[date_col] = pd.to_datetime(existing_df[date_col])
-                        last_date = existing_df[date_col].max()
-                        print(f"本地已有资金流数据，最后日期: {last_date.strftime('%Y-%m-%d')}")
-                    except Exception as e:
-                        print(f"解析日期时出错: {str(e)}")
-                        last_date = None
-        except Exception as e:
-            print(f"读取本地资金流数据时出错: {str(e)}")
-    
-    try:
-        import data_hub
-        fund_flow_df = data_hub.fetch("stock_fund_flow", ticker=ticker)
-        if fund_flow_df is not None and not fund_flow_df.empty:
-            # 处理日期列
-            date_columns = [col for col in fund_flow_df.columns if 'date' in col.lower() or '日期' in col]
-            if date_columns:
-                date_col = date_columns[0]
-                try:
-                    fund_flow_df[date_col] = pd.to_datetime(fund_flow_df[date_col])
-                    
-                    # 如果有本地数据，只保留新数据
-                    if last_date:
-                        new_data = fund_flow_df[fund_flow_df[date_col] > last_date]
-                        if not new_data.empty:
-                            # 追加到现有文件
-                            new_data.to_csv(output_file, mode='a', header=False, index=False, encoding='utf-8-sig')
-                            print(f"资金流数据已追加到: {output_file}")
-                            print(f"共追加 {len(new_data)} 条数据")
-                        else:
-                            print("资金流数据已是最新，无需更新")
-                    else:
-                        # 首次保存
-                        fund_flow_df.to_csv(output_file, index=False, encoding='utf-8-sig')
-                        print(f"资金流数据已保存到: {output_file}")
-                        print(f"共获取 {len(fund_flow_df)} 条数据")
-                except Exception as e:
-                    print(f"处理资金流数据日期时出错: {str(e)}")
-                    # 如果日期处理失败，直接覆盖保存
-                    fund_flow_df.to_csv(output_file, index=False, encoding='utf-8-sig')
-                    print(f"资金流数据已保存到: {output_file}")
-                    print(f"共获取 {len(fund_flow_df)} 条数据")
-            else:
-                # 没有日期列，直接覆盖保存
-                fund_flow_df.to_csv(output_file, index=False, encoding='utf-8-sig')
-                print(f"资金流数据已保存到: {output_file}")
-                print(f"共获取 {len(fund_flow_df)} 条数据")
-            return fund_flow_df
-        else:
-            print(f"未获取到 {ticker} 的资金流数据")
-            return None
-    except Exception as e:
-        print(f"获取资金流数据时出错: {str(e)}")
-        return None
+    return _fetch_and_save_market_series(ticker, "stock_fund_flow", "fund_flow", "资金流")
 
 
 def main():

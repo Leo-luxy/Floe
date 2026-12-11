@@ -16,13 +16,16 @@ import zipfile
 from flask import Blueprint, jsonify, request, send_file
 
 import app_paths
+from api import common as api_common
 import config
 import net_guard
 import tushare_client
+import updater
 import user_settings as us
 import version
 
 settings_bp = Blueprint('settings', __name__)
+_LAST_CHECKED_RELEASE = None
 
 
 def detect_install_channel() -> str:
@@ -50,44 +53,49 @@ def _parse_semver(ver_str: str) -> tuple:
 
 
 def _match_platform_asset(assets: list) -> dict:
-    """从 GitHub Release assets 中挑选最匹配当前操作系统与 CPU 架构的安装包。"""
-    sys_plat = sys.platform
-    mach = platform.machine().lower()
-    is_arm = mach in ('arm64', 'aarch64')
+    """从 GitHub Release assets 中挑选最匹配当前操作系统与 CPU 架构的安装包（异构架构硬拒绝）。"""
+    fam = updater._detect_os_family()
+    client_arch = updater.classify_client_arch()
 
     scored = []
     for item in (assets or []):
-        name = str(item.get('name') or '')
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get('name') or '').strip()
         low = name.lower()
-        url = str(item.get('browser_download_url') or '')
+        url = str(item.get('browser_download_url') or '').strip()
         if not name or not url or low.endswith(('.txt', '.sha256', '.sig', '.blockmap')):
             continue
-        score = 0
-        if sys_plat == 'darwin':
-            if any(k in low for k in ('macos', 'darwin', 'mac', 'osx')) or low.endswith('.dmg'):
-                score += 10
-                if low.endswith('.dmg'):
-                    score += 5
-                if is_arm and any(k in low for k in ('arm64', 'aarch64', 'apple')):
-                    score += 8
-                elif (not is_arm) and any(k in low for k in ('x64', 'x86_64', 'intel', 'universal')):
-                    score += 8
-        elif os.name == 'nt':
-            if any(k in low for k in ('win', 'windows')) or low.endswith(('.exe', '.msi')):
-                score += 10
-                if low.endswith('.exe'):
-                    score += 5
+
+        fmt_score = 0
+        if fam == 'darwin':
+            if low.endswith('.dmg'):
+                fmt_score = 20
+            elif any(k in low for k in ('macos', 'darwin', 'mac', 'osx')) and low.endswith('.tar.gz'):
+                fmt_score = 12
+        elif fam == 'nt':
+            if any(k in low for k in ('win', 'windows')) and low.endswith(('.zip', '.exe', '.msi')):
+                fmt_score = 20 if low.endswith('.exe') else (18 if low.endswith('.zip') else 14)
         else:
-            if 'linux' in low or low.endswith(('.appimage', '.deb', '.tar.gz')):
-                score += 10
-                if low.endswith('.appimage'):
-                    score += 5
-        if score > 0:
-            scored.append((score, {
-                'name': name,
-                'url': url,
-                'size_mb': round(int(item.get('size') or 0) / (1024 * 1024), 1),
-            }))
+            if low.endswith('.appimage'):
+                fmt_score = 20
+            elif 'linux' in low and low.endswith(('.tar.gz', '.deb')):
+                fmt_score = 14
+
+        if fmt_score <= 0:
+            continue
+
+        asset_arch = updater.extract_asset_arch(name)
+        compatible, arch_bonus = updater.is_asset_arch_compatible(fam, client_arch, asset_arch)
+        if not compatible:
+            continue
+
+        scored.append((fmt_score + arch_bonus, {
+            'name': name,
+            'url': url,
+            'size_mb': round(int(item.get('size') or 0) / (1024 * 1024), 1),
+            'arch': asset_arch,
+        }))
 
     scored.sort(key=lambda pair: pair[0], reverse=True)
     return scored[0][1] if scored else None
@@ -95,20 +103,15 @@ def _match_platform_asset(assets: list) -> dict:
 
 def _validate_python_literal_assignment(source_text: str, expected_var: str, expected_type):
     """使用 AST 严格校验导入的 .py 备份文件只包含单个纯字面量赋值，杜绝任意代码执行。"""
-    tree = ast.parse(source_text, mode='exec')
-    found = False
-    for node in tree.body:
-        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
-            if node.targets[0].id != expected_var:
-                raise ValueError(f'不允许的变量名：{node.targets[0].id}')
-            val = ast.literal_eval(node.value)
-            if not isinstance(val, expected_type):
-                raise ValueError(f'{expected_var} 类型不合法')
-            found = True
-        else:
-            raise ValueError('备份文件包含非纯数据语句，已拦截导入')
-    if not found:
-        raise ValueError(f'备份文件缺少 {expected_var} 定义')
+    try:
+        app_paths.parse_python_literal_assignment(source_text, expected_var, expected_type)
+    except ValueError as exc:
+        msg = str(exc)
+        if '非纯字面量赋值' in msg:
+            raise ValueError('备份文件包含非纯数据语句，已拦截导入') from exc
+        if '缺少' in msg:
+            raise ValueError(f'备份文件缺少 {expected_var} 定义') from exc
+        raise
 
 
 @settings_bp.route('/settings/status', methods=['GET'])
@@ -118,6 +121,7 @@ def get_settings_status():
     saved_ai = saved.get('ai') if isinstance(saved.get('ai'), dict) else {}
     saved_ts = saved.get('tushare') if isinstance(saved.get('tushare'), dict) else {}
     saved_ui = saved.get('ui') if isinstance(saved.get('ui'), dict) else {}
+    saved_net = saved.get('network') if isinstance(saved.get('network'), dict) else {}
 
     ollama_url = str(saved_ai.get('ollama_base_url') or config.AI_CONFIG.get('ollama_base_url')
                      or config.AI_CONFIG.get('base_url') or 'http://localhost:11434').strip()
@@ -185,6 +189,9 @@ def get_settings_status():
             'network_mode': us.get_network_mode(),
             'desktop_notifications': bool(saved_ui.get('desktop_notifications', True)),
             'onboarding_done': bool(saved_ui.get('onboarding_done', False)),
+            'auto_check_update': bool(saved_ui.get('auto_check_update', True)),
+            'skipped_update_version': str(saved_ui.get('skipped_update_version') or ''),
+            'github_mirror': str(saved_net.get('github_mirror') or ''),
         },
         'ai': {
             'provider': ui_recommended_provider,
@@ -238,6 +245,18 @@ def save_preferences():
     if 'onboarding_done' in payload:
         ui_block['onboarding_done'] = bool(payload.get('onboarding_done'))
 
+    if 'auto_check_update' in payload:
+        ui_block['auto_check_update'] = bool(payload.get('auto_check_update'))
+
+    if 'skipped_update_version' in payload:
+        ui_block['skipped_update_version'] = str(payload.get('skipped_update_version') or '').strip().lstrip('vV')
+
+    if 'github_mirror' in payload:
+        raw_mirror = str(payload.get('github_mirror') or '').strip()
+        if raw_mirror and (any(ch.isspace() for ch in raw_mirror) or not raw_mirror.startswith(('http://', 'https://'))):
+            return jsonify({'success': False, 'message': 'GitHub 镜像地址必须以 http:// 或 https:// 开头且不能包含空白字符'})
+        net_block['github_mirror'] = raw_mirror
+
     if 'network_mode' in payload:
         nmode = str(payload.get('network_mode') or 'direct').strip().lower()
         if nmode in ('direct', 'proxy'):
@@ -257,6 +276,9 @@ def save_preferences():
             'network_mode': net_block.get('mode', 'direct'),
             'desktop_notifications': bool(ui_block.get('desktop_notifications', True)),
             'onboarding_done': bool(ui_block.get('onboarding_done', False)),
+            'auto_check_update': bool(ui_block.get('auto_check_update', True)),
+            'skipped_update_version': str(ui_block.get('skipped_update_version') or ''),
+            'github_mirror': str(net_block.get('github_mirror') or ''),
         },
         'message': 'Preferences saved' if ui_block.get('language') == 'en-US' else '偏好设置已保存并生效',
     })
@@ -349,7 +371,9 @@ def _fetch_release_via_domestic_cdn(timeout: float = 3.5) -> dict:
     dl_base = f'https://github.com/{version.GITHUB_REPO}/releases/download/{tag}'
     synthetic_assets = [
         {'name': f'Floe-{tag}-macos-arm64.dmg', 'browser_download_url': f'{dl_base}/Floe-{tag}-macos-arm64.dmg', 'size': 0},
+        {'name': f'Floe-{tag}-macos-arm64.tar.gz', 'browser_download_url': f'{dl_base}/Floe-{tag}-macos-arm64.tar.gz', 'size': 0},
         {'name': f'Floe-{tag}-macos-x64.dmg', 'browser_download_url': f'{dl_base}/Floe-{tag}-macos-x64.dmg', 'size': 0},
+        {'name': f'Floe-{tag}-macos-x64.tar.gz', 'browser_download_url': f'{dl_base}/Floe-{tag}-macos-x64.tar.gz', 'size': 0},
         {'name': f'Floe-{tag}-windows-x64.zip', 'browser_download_url': f'{dl_base}/Floe-{tag}-windows-x64.zip', 'size': 0},
         {'name': f'Floe-{tag}-linux-x86_64.AppImage', 'browser_download_url': f'{dl_base}/Floe-{tag}-linux-x86_64.AppImage', 'size': 0},
         {'name': f'Floe-{tag}-linux-x64.tar.gz', 'browser_download_url': f'{dl_base}/Floe-{tag}-linux-x64.tar.gz', 'size': 0},
@@ -364,9 +388,47 @@ def _fetch_release_via_domestic_cdn(timeout: float = 3.5) -> dict:
     }
 
 
+def _fetch_latest_release_payload() -> tuple:
+    """拉取最新 Release 元数据（GitHub API 优先，国内受阻回退 CDN），返回 (release_dict, error_dict)。"""
+    current_ver = version.APP_VERSION
+    req = urllib.request.Request(
+        version.GITHUB_RELEASES_API,
+        headers={
+            'Accept': 'application/vnd.github+json',
+            'User-Agent': f'{version.APP_NAME}/{current_ver}',
+        },
+    )
+    try:
+        with net_guard.urlopen_with_optional_proxy(req, timeout=4.5) as resp:
+            return json.loads(resp.read().decode('utf-8', errors='replace')), None
+    except urllib.error.HTTPError as http_exc:
+        try:
+            return _fetch_release_via_domestic_cdn(timeout=3.5), None
+        except Exception:
+            return None, {
+                'success': False,
+                'current_version': current_ver,
+                'releases_url': version.GITHUB_RELEASES_PAGE,
+                'message': f'GitHub Release 查询返回 HTTP {http_exc.code}，可点击前往发布页手动查看',
+            }
+    except Exception as first_exc:
+        try:
+            return _fetch_release_via_domestic_cdn(timeout=3.5), None
+        except Exception:
+            inner = getattr(first_exc, 'reason', None)
+            err_tag = f'{type(first_exc).__name__}: {type(inner).__name__}' if inner is not None else type(first_exc).__name__
+            return None, {
+                'success': False,
+                'current_version': current_ver,
+                'releases_url': version.GITHUB_RELEASES_PAGE,
+                'message': f'暂时无法连接 GitHub 更新源（{err_tag}）。若处于国内受限网络，可在设置中临时切换为「跟随系统代理」或直接访问发布页。',
+            }
+
+
 @settings_bp.route('/settings/check_update', methods=['GET'])
 def check_for_updates():
     """对接 GitHub Releases 检测新版本；若国内网络直连 GitHub 受阻且未开代理，自动回退国内高速 CDN 版本源。"""
+    global _LAST_CHECKED_RELEASE
     current_ver = version.APP_VERSION
     channel = detect_install_channel()
 
@@ -377,48 +439,56 @@ def check_for_updates():
         'app_bundle': '',
     }
 
-    req = urllib.request.Request(
-        version.GITHUB_RELEASES_API,
-        headers={
-            'Accept': 'application/vnd.github+json',
-            'User-Agent': f'{version.APP_NAME}/{current_ver}',
-        },
-    )
-    release = None
-    try:
-        with net_guard.urlopen_with_optional_proxy(req, timeout=4.5) as resp:
-            release = json.loads(resp.read().decode('utf-8', errors='replace'))
-    except urllib.error.HTTPError as http_exc:
-        try:
-            release = _fetch_release_via_domestic_cdn(timeout=3.5)
-        except Exception:
-            return jsonify({
-                'success': False,
-                'current_version': current_ver,
-                'releases_url': version.GITHUB_RELEASES_PAGE,
-                'message': f'GitHub Release 查询返回 HTTP {http_exc.code}，可点击前往发布页手动查看',
-            })
-    except Exception as first_exc:
-        try:
-            release = _fetch_release_via_domestic_cdn(timeout=3.5)
-        except Exception:
-            inner = getattr(first_exc, 'reason', None)
-            err_tag = f'{type(first_exc).__name__}: {type(inner).__name__}' if inner is not None else type(first_exc).__name__
-            return jsonify({
-                'success': False,
-                'current_version': current_ver,
-                'releases_url': version.GITHUB_RELEASES_PAGE,
-                'message': f'暂时无法连接 GitHub 更新源（{err_tag}）。若处于国内受限网络，可在设置中临时切换为「跟随系统代理」或直接访问发布页。',
-            })
+    release, err_payload = _fetch_latest_release_payload()
+    if err_payload is not None or not isinstance(release, dict):
+        return jsonify(err_payload or {
+            'success': False,
+            'current_version': current_ver,
+            'releases_url': version.GITHUB_RELEASES_PAGE,
+            'message': '暂时无法获取版本更新信息',
+        })
 
+    _LAST_CHECKED_RELEASE = release
     latest_tag = str(release.get('tag_name') or '').strip()
     latest_clean = latest_tag.lstrip('vV') or current_ver
     has_update = _parse_semver(latest_clean) > _parse_semver(current_ver)
-    matched_asset = _match_platform_asset(release.get('assets') or [])
+
+    target_info = updater.detect_runtime_target(channel=channel)
+    strategy = target_info.get('strategy', '')
+    client_arch = target_info.get('arch') or updater.classify_client_arch()
+    assets = release.get('assets') or []
+    strategy_asset = updater.match_asset_for_strategy(
+        assets,
+        strategy,
+        client_arch,
+    )
+    matched_asset = strategy_asset or _match_platform_asset(assets)
+
+    can_in_app_update = bool(target_info.get('can_in_app_update'))
+    blocked_zh = target_info.get('blocked_reason_zh', '')
+    blocked_en = target_info.get('blocked_reason_en', '')
+    if can_in_app_update and strategy != 'git_pull' and strategy_asset is None:
+        can_in_app_update = False
+        blocked_zh = (
+            f'当前 Release ({latest_tag or "v" + latest_clean}) 暂未提供适配 '
+            f'{sys.platform} ({client_arch}) 的应用内更新包，已自动禁用二进制替换以防架构不兼容。'
+        )
+        blocked_en = (
+            f'No matching prebuilt {strategy} package found for {sys.platform}-{client_arch} in '
+            f'{latest_tag or "v" + latest_clean}; in-app update disabled to prevent architecture mismatch.'
+        )
+
+    saved = us.load_user_settings()
+    saved_ui = saved.get('ui') if isinstance(saved.get('ui'), dict) else {}
+    skipped_ver = str(saved_ui.get('skipped_update_version') or '').strip().lstrip('vV')
+    is_skipped = bool(has_update and skipped_ver and latest_clean == skipped_ver)
 
     return jsonify({
         'success': True,
         'has_update': has_update,
+        'is_skipped': is_skipped,
+        'auto_check_update': bool(saved_ui.get('auto_check_update', True)),
+        'skipped_update_version': skipped_ver,
         'current_version': current_ver,
         'latest_version': latest_clean,
         'latest_tag': latest_tag or f'v{latest_clean}',
@@ -427,8 +497,106 @@ def check_for_updates():
         'release_notes': str(release.get('body') or '').strip()[:3000],
         'html_url': str(release.get('html_url') or version.GITHUB_RELEASES_PAGE),
         'channel': channel,
+        'client_arch': client_arch,
         'upgrade_command': upgrade_commands.get(channel, ''),
         'recommended_asset': matched_asset,
+        'can_in_app_update': can_in_app_update,
+        'update_strategy': strategy,
+        'blocked_reason_zh': blocked_zh,
+        'blocked_reason_en': blocked_en,
+        'active_task': api_common.get_active_task_info(),
+        'update_job': updater.get_update_status(),
+    })
+
+
+@settings_bp.route('/settings/update/start', methods=['POST'])
+def start_in_app_update():
+    """启动一键应用内下载、SHA256 校验与解包准备任务（有后台运行任务时默认拦截提示）。"""
+    global _LAST_CHECKED_RELEASE
+    payload = request.get_json(silent=True) or {}
+    force_active = bool(payload.get('force_with_active_task', False))
+
+    active_task = api_common.get_active_task_info()
+    if active_task and not force_active:
+        t_name = active_task.get('task_name') or '后台分析任务'
+        return jsonify({
+            'success': False,
+            'code': 'ACTIVE_TASK_RUNNING',
+            'active_task': active_task,
+            'message': f'检测到「{t_name}」正在运行，建议等待任务完成后再更新，或点击强制继续。',
+        })
+
+    release = _LAST_CHECKED_RELEASE
+    if not isinstance(release, dict):
+        release, err_payload = _fetch_latest_release_payload()
+        if err_payload is not None or not isinstance(release, dict):
+            return jsonify(err_payload or {'success': False, 'message': '无法拉取最新版本元数据'})
+        _LAST_CHECKED_RELEASE = release
+
+    saved_net = (us.load_user_settings().get('network') or {})
+    custom_mirror = str(payload.get('github_mirror') or saved_net.get('github_mirror') or '').strip()
+    if custom_mirror and (any(ch.isspace() for ch in custom_mirror) or not custom_mirror.startswith(('http://', 'https://'))):
+        return jsonify({'success': False, 'message': 'GitHub 镜像地址必须以 http:// 或 https:// 开头且不能包含空白字符'})
+    result = updater.start_update_job(release, custom_mirror=custom_mirror)
+    return jsonify(result)
+
+
+@settings_bp.route('/settings/update/status', methods=['GET'])
+def get_in_app_update_status():
+    """查询实时更新下载/校验/解包进度以及当前后台任务互斥状态。"""
+    job = updater.get_update_status()
+    return jsonify({
+        'success': True,
+        'job': job,
+        'active_task': api_common.get_active_task_info(),
+    })
+
+
+@settings_bp.route('/settings/update/cancel', methods=['POST'])
+def cancel_in_app_update():
+    """取消当前进行中的应用内更新下载。"""
+    job = updater.cancel_update_download()
+    return jsonify({
+        'success': True,
+        'job': job,
+        'message': '已取消下载更新包',
+    })
+
+
+@settings_bp.route('/settings/update/apply', methods=['POST'])
+def apply_in_app_update():
+    """执行最终替换并重启进入新版本（重启前再次检查是否有活跃选股/回测/AI任务）。"""
+    payload = request.get_json(silent=True) or {}
+    force_active = bool(payload.get('force_with_active_task', False))
+
+    active_task = api_common.get_active_task_info()
+    if active_task and not force_active:
+        t_name = active_task.get('task_name') or '后台分析任务'
+        return jsonify({
+            'success': False,
+            'code': 'ACTIVE_TASK_RUNNING',
+            'active_task': active_task,
+            'message': f'当前「{t_name}」仍在运行中，自动重启已暂停；等待任务结束或确认强制重启。',
+        })
+
+    res = updater.apply_staged_update_and_restart()
+    return jsonify(res)
+
+
+@settings_bp.route('/settings/update/skip_version', methods=['POST'])
+def skip_update_version():
+    """记录或清除需要跳过自动弹窗提醒的版本号。"""
+    payload = request.get_json(silent=True) or {}
+    target_ver = str(payload.get('version') or '').strip().lstrip('vV')
+    current = us.load_user_settings()
+    ui_block = dict(current.get('ui') or {})
+    ui_block['skipped_update_version'] = target_ver
+    current['ui'] = ui_block
+    us.save_user_settings(current)
+    return jsonify({
+        'success': True,
+        'skipped_update_version': target_ver,
+        'message': f'已跳过版本 v{target_ver} 的自动弹窗提醒' if target_ver else '已恢复新版本提醒',
     })
 
 
@@ -622,34 +790,25 @@ def import_user_backup():
         return jsonify({'success': False, 'message': '备份文件超过 5MB 安全上限，已拒绝导入'})
 
     try:
-        restored = []
+        pending_cfg = None
+        pending_text_files = []
         with zipfile.ZipFile(io.BytesIO(raw_bytes), 'r') as zf:
             names = set(zf.namelist())
             if 'user_settings.json' in names:
                 cfg_data = json.loads(zf.read('user_settings.json').decode('utf-8'))
                 if not isinstance(cfg_data, dict):
                     raise ValueError('user_settings.json 格式无效')
-                us.save_user_settings(cfg_data)
-                us.apply_ai_settings(config.AI_CONFIG)
-                restored.append('user_settings.json')
+                pending_cfg = cfg_data
 
             if 'watchlist.py' in names:
                 wl_text = zf.read('watchlist.py').decode('utf-8')
                 _validate_python_literal_assignment(wl_text, 'WATCHLIST', list)
-                wl_target = app_paths.get_watchlist_file()
-                os.makedirs(os.path.dirname(os.path.abspath(wl_target)), exist_ok=True)
-                with open(wl_target, 'w', encoding='utf-8') as fh:
-                    fh.write(wl_text)
-                restored.append('watchlist.py')
+                pending_text_files.append(('watchlist.py', app_paths.get_watchlist_file(), wl_text))
 
             if 'trading_records.py' in names:
                 tr_text = zf.read('trading_records.py').decode('utf-8')
                 _validate_python_literal_assignment(tr_text, 'TRADING_RECORDS', dict)
-                tr_target = app_paths.get_trading_records_file()
-                os.makedirs(os.path.dirname(os.path.abspath(tr_target)), exist_ok=True)
-                with open(tr_target, 'w', encoding='utf-8') as fh:
-                    fh.write(tr_text)
-                restored.append('trading_records.py')
+                pending_text_files.append(('trading_records.py', app_paths.get_trading_records_file(), tr_text))
 
             if 'stock_names.json' in names:
                 sn_data = json.loads(zf.read('stock_names.json').decode('utf-8'))
@@ -660,14 +819,24 @@ def import_user_backup():
                     if not isinstance(k, str) or not isinstance(v, str) or not k.strip() or not v.strip():
                         raise ValueError('stock_names.json 包含无效键值')
                     cleaned_names[k.strip().upper()] = v.strip()
-                sn_target = app_paths.get_stock_names_file()
-                os.makedirs(os.path.dirname(os.path.abspath(sn_target)), exist_ok=True)
-                with open(sn_target, 'w', encoding='utf-8') as fh:
-                    json.dump(cleaned_names, fh, ensure_ascii=False, indent=2)
-                restored.append('stock_names.json')
+                pending_text_files.append((
+                    'stock_names.json',
+                    app_paths.get_stock_names_file(),
+                    json.dumps(cleaned_names, ensure_ascii=False, indent=2),
+                ))
 
-        if not restored:
+        if pending_cfg is None and not pending_text_files:
             return jsonify({'success': False, 'message': '压缩包中未找到可恢复的配置文件'})
+
+        restored = []
+        if pending_cfg is not None:
+            us.save_user_settings(pending_cfg)
+            us.apply_ai_settings(config.AI_CONFIG)
+            restored.append('user_settings.json')
+        for label, target_path, content in pending_text_files:
+            app_paths.atomic_write_text(target_path, content, encoding='utf-8')
+            restored.append(label)
+
         return jsonify({
             'success': True,
             'restored': restored,
@@ -781,7 +950,9 @@ def test_ai_settings():
 
     api_base = str(payload.get('api_base') or saved_ai.get('api_base') or us.DEFAULT_API_BASE).strip()
     api_model = str(payload.get('api_model') or saved_ai.get('api_model') or us.DEFAULT_API_MODEL).strip()
-    api_key = str(payload.get('api_key') or '').strip() or str(saved_ai.get('api_key') or '').strip()
+    api_key = str(payload.get('api_key') or '').strip()
+    if not api_key and api_base == str(saved_ai.get('api_base') or us.DEFAULT_API_BASE).strip():
+        api_key = str(saved_ai.get('api_key') or '').strip()
     if not api_key:
         return jsonify({'success': False, 'message': '请先输入 API Key 再进行连接测试'})
 

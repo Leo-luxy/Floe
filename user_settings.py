@@ -29,7 +29,14 @@ DEEPSEEK_PLATFORM_URL = 'https://platform.deepseek.com/api_keys'
 TUSHARE_TOKEN_URL = 'https://tushare.pro/user/token'
 PLACEHOLDER_TOKEN = 'YOUR_TUSHARE_TOKEN'
 
+try:
+    import version as _ver
+    _USER_AGENT = f'Floe/{_ver.APP_VERSION}'
+except Exception:
+    _USER_AGENT = 'Floe/2.4.0'
+
 _ORIGINAL_OLLAMA_CLIENT = None
+_INITIAL_FALLBACK_MODELS_BY_CFG = {}
 
 
 def resolve_settings_file(path=None):
@@ -179,7 +186,7 @@ def fetch_openai_compatible_models(api_base, api_key, timeout=10):
     headers = {
         'Accept': 'application/json',
         'Authorization': f'Bearer {str(api_key or "").strip()}',
-        'User-Agent': 'GP_ANA/1.6',
+        'User-Agent': _USER_AGENT,
     }
     endpoints = _build_models_endpoints(api_base)
     last_err = None
@@ -276,7 +283,7 @@ def call_openai_compatible_chat(api_base, api_key, model, messages, options=None
     headers = {
         'Content-Type': 'application/json',
         'Authorization': f'Bearer {api_key.strip()}',
-        'User-Agent': 'GP_ANA/1.6',
+        'User-Agent': _USER_AGENT,
     }
 
     endpoints = _build_chat_endpoints(api_base)
@@ -409,6 +416,10 @@ def format_ai_error_hint(ai_config=None, exc=None):
 
 def apply_ai_settings(ai_config, path=None):
     """将本地保存的 AI 与网络配置合并进运行时并激活对应客户端桥接。"""
+    cfg_id = id(ai_config)
+    if cfg_id not in _INITIAL_FALLBACK_MODELS_BY_CFG:
+        _INITIAL_FALLBACK_MODELS_BY_CFG[cfg_id] = list(ai_config.get('fallback_models') or [])
+
     ai_config.setdefault('provider', 'ollama')
     ai_config.setdefault('ollama_base_url', ai_config.get('base_url', 'http://localhost:11434'))
     ai_config.setdefault('ollama_model', ai_config.get('model', 'qwen3.6:35b-a3b-mlx-bf16'))
@@ -446,6 +457,8 @@ def apply_ai_settings(ai_config, path=None):
     else:
         ai_config['base_url'] = ai_config['ollama_base_url']
         ai_config['model'] = ai_config['ollama_model']
+        if not ai_config.get('fallback_models') and _INITIAL_FALLBACK_MODELS_BY_CFG.get(cfg_id):
+            ai_config['fallback_models'] = list(_INITIAL_FALLBACK_MODELS_BY_CFG[cfg_id])
 
     install_llm_bridge(ai_config)
     return ai_config
@@ -455,7 +468,7 @@ def probe_ollama(base_url='http://localhost:11434', timeout=0.8):
     """轻量探测本机 Ollama 服务是否在线并返回已下载模型名列表。"""
     url = str(base_url or 'http://localhost:11434').strip().rstrip('/') + '/api/tags'
     try:
-        req = urllib.request.Request(url, headers={'User-Agent': 'GP_ANA/1.6'})
+        req = urllib.request.Request(url, headers={'User-Agent': _USER_AGENT})
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             data = json.loads(resp.read().decode('utf-8', errors='replace'))
         models = []

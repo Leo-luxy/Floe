@@ -170,11 +170,6 @@ def latest(ticker, strategy=None, data_asof=None, allow_stale=False,
 
 
 
-def _fingerprint_of(info):
-    meta = info.get("meta") or {}
-    return meta.get("data_fingerprint")
-
-
 def load_signals(csv_path: str) -> pd.DataFrame:
     if not os.path.exists(csv_path):
         raise StaleArtifactError(f"回测文件不存在: {csv_path}")
@@ -361,17 +356,3 @@ def data_asof_from_frame(df: pd.DataFrame, column: str = "date"):
         raise ValueError("无法从空表推断 data_asof")
     value = pd.to_datetime(df[column].iloc[-1])
     return value.strftime("%Y%m%d")
-
-
-def summarize_staleness(ticker, expected_asof):
-    """给监控/筛选用的诊断摘要：那些产物是新的，那些是旧的。"""
-    rows = []
-    for info in iter_artifacts(ticker):
-        rows.append({
-            "file": info["filename"],
-            "strategy": info["strategy"],
-            "data_asof": info["data_asof"],
-            "fresh": info["data_asof"] == str(expected_asof),
-            "has_meta": info["meta"] is not None,
-        })
-    return rows

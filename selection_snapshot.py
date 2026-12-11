@@ -67,17 +67,19 @@ def read_market(ticker, data_dir):
 
 def choose_batch_asof(tickers, data_dir, requested_asof, force_previous=False):
     """只允许请求日或其前一交易日；不能无限回退到任意旧日期。"""
+    dates_by_ticker = {}
     missing = []
     for ticker in tickers:
         _, dates, _ = read_market(ticker, data_dir)
-        if requested_asof not in set(dates):
+        date_set = set(dates)
+        dates_by_ticker[ticker] = date_set
+        if requested_asof not in date_set:
             missing.append(ticker)
     # 18点前请求日已经是昨日，不允许再退到前天。
     fallback = (missing or force_previous) and requested_asof == datetime.now().strftime('%Y%m%d')
     chosen = previous_trade_asof(requested_asof) if fallback else requested_asof
     for ticker in tickers:
-        _, dates, _ = read_market(ticker, data_dir)
-        if chosen not in set(dates):
+        if chosen not in dates_by_ticker[ticker]:
             raise SelectionSnapshotError(f'{ticker}: 缺少统一交易日 {chosen} 行情，禁止混合日期出结果')
     return chosen, missing
 

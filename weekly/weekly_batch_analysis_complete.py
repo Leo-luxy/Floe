@@ -32,7 +32,7 @@ def run_command(command, stock=None):
         print(f"\n=== 正在处理股票: {stock} ===")
     print(f"执行命令: {command}")
     start_time = time.time()
-    result = subprocess.run(command, shell=True, env=env).returncode
+    result = subprocess.run(command, shell=True, env=env, cwd=PROJECT_ROOT).returncode
     end_time = time.time()
     print(f"执行时间: {end_time - start_time:.2f}秒")
     if result != 0:
@@ -50,28 +50,28 @@ def main():
         print("=====================================")
         
         # 1. 生成周线数据
-        print("\n1. 执行 stock_weekly_analyzer.py")
-        run_command(f"python stock_weekly_analyzer.py --ticker {stock_code}")
+        print("\n1. 执行 weekly/weekly_stock_analyzer.py")
+        run_command(f"python weekly/weekly_stock_analyzer.py --ticker {stock_code}")
         
         # 2. 周线数据分析
-        print("\n2. 执行 weekly_data_analysis.py")
-        run_command(f"python weekly_data_analysis.py --ticker {stock_code}")
+        print("\n2. 执行 weekly/weekly_data_analysis.py")
+        run_command(f"python weekly/weekly_data_analysis.py --ticker {stock_code}")
         
         # 3. 周线量化策略
-        print("\n3. 执行 weekly_quantitative_strategy.py")
-        run_command(f"python weekly_quantitative_strategy.py --ticker {stock_code}")
+        print("\n3. 执行 weekly/weekly_quantitative_strategy.py")
+        run_command(f"python weekly/weekly_quantitative_strategy.py --ticker {stock_code}")
         
         # 4. 周线策略优化
-        print("\n4. 执行 weekly_strategy_optimization.py")
-        run_command(f"python weekly_strategy_optimization.py --ticker {stock_code}")
+        print("\n4. 执行 weekly/weekly_strategy_optimization.py")
+        run_command(f"python weekly/weekly_strategy_optimization.py --ticker {stock_code}")
         
         # 5. 周线股价预测
-        print("\n5. 执行 weekly_stock_prediction.py")
-        run_command(f"python weekly_stock_prediction.py --ticker {stock_code}")
+        print("\n5. 执行 weekly/weekly_stock_prediction.py")
+        run_command(f"python weekly/weekly_stock_prediction.py --ticker {stock_code}")
         
         # 6. 周线AI分析
-        print("\n6. 执行 weekly_stock_ai_local_analyzer.py")
-        run_command(f"python weekly_stock_ai_local_analyzer.py --ticker {stock_code}")
+        print("\n6. 执行 weekly/weekly_stock_ai_local_analyzer.py")
+        run_command(f"python weekly/weekly_stock_ai_local_analyzer.py --ticker {stock_code}")
         
         print(f"\n=====================================")
         print(f"股票 {stock_name} ({stock_code}) 周线分析完成")

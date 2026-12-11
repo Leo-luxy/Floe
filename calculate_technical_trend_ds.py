@@ -43,15 +43,7 @@ class StockTechnicalTrendAnalyzer:
         self.consistency_score = 0.0
 
     # ---------- 工具函数 ----------
-    def _safe_series(self, col_name, default=None):
-        if col_name in self.recent_data.columns:
-            return self.recent_data[col_name].values
-        return default
-
-    def _safe_full_series(self, col_name, default=None):
-        if col_name in self.data.columns:
-            return self.data[col_name].values
-        return default
+    # 说明：_safe_series / _safe_full_series 统一由下方主定义提供
 
     def _convert_to_native(self, obj):
         """递归将 numpy 类型转换为 Python 原生类型，以便 JSON 序列化"""
@@ -583,10 +575,6 @@ class StockTechnicalTrendAnalyzer:
         close = data['close']
         volume = data['volume']
         
-        # 计算典型价格
-        typical_price = (high + low + close) / 3
-        # 计算资金流量
-        money_flow = typical_price * volume
         # 计算资金流量乘数（使用向量化操作）
         high_low_diff = high - low
         # 创建一个掩码，处理high_low_diff为0的情况
@@ -610,7 +598,7 @@ class StockTechnicalTrendAnalyzer:
         # 提取最新值（优先使用标准命名，兼容中英文）
         self.technical_indicators = {
             'close': round(latest.get('close', 0), 2),
-            'volume': int(latest.get('volume', 0)),
+            'volume': 0 if pd.isna(latest.get('volume', 0)) else int(latest.get('volume', 0)),
             'MA5': round(latest.get('MA5', 0), 2),
             'MA10': round(latest.get('MA10', 0), 2),
             'MA20': round(latest.get('MA20', 0), 2),
@@ -1151,12 +1139,11 @@ class StockTechnicalTrendAnalyzer:
             conflicts.append("ADX显示弱趋势，但价格明显偏离均线，可能处于震荡末期")
 
         # CCI与RSI方向背离（简化）
-        if len(self._safe_series('CCI')) >= 5 and len(self._safe_series('RSI')) >= 5:
-            cci_series = self._safe_series('CCI')
-            rsi_series = self._safe_series('RSI')
-            if cci_series is not None and rsi_series is not None:
-                if cci_series[-1] > cci_series[-5] and rsi_series[-1] < rsi_series[-5]:
-                    conflicts.append("CCI上升但RSI下降，短期动量背离")
+        cci_series = self._safe_series('CCI')
+        rsi_series = self._safe_series('RSI')
+        if cci_series is not None and rsi_series is not None and len(cci_series) >= 5 and len(rsi_series) >= 5:
+            if cci_series[-1] > cci_series[-5] and rsi_series[-1] < rsi_series[-5]:
+                conflicts.append("CCI上升但RSI下降，短期动量背离")
 
         # 价格与指标的顶/底背离检测
         close_series = self._safe_series('close')

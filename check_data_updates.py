@@ -892,6 +892,20 @@ def is_file_need_update(file_path, update_frequency_days):
 
 MARGIN_NA_VALID_DAYS = 7
 
+# 开启 --ensure-companions 时，若主文件新鲜但伴生文件缺失，仍触发对应采集脚本补齐
+_COMPANION_REQUIRED_FILES = {
+    'company_basic': (
+        '{ticker}_research_reports.csv',
+        '{ticker}_financial_profit.csv',
+        '{ticker}_financial_balance.csv',
+    ),
+    'dupont': (
+        '{ticker}_main_financial_data.csv',
+        '{ticker}_growth_ratio_data.csv',
+    ),
+}
+_ENSURE_COMPANIONS = False
+
 
 def margin_not_applicable(stock_dir, ticker, expected_date):
     """该股票近期被确认不是融资融券标的时返回原因（只有两融标的才有融资融券数据）。
@@ -931,6 +945,15 @@ def check_and_update_item(ticker, item_name, filename, command, expected_date, s
             return None
 
     fresh, _ = check_file_freshness(file_path, expected_date, rule, item_name=item_name)
+    if fresh and _ENSURE_COMPANIONS and item_name in _COMPANION_REQUIRED_FILES:
+        missing_companions = [
+            tpl.format(ticker=ticker)
+            for tpl in _COMPANION_REQUIRED_FILES[item_name]
+            if not os.path.exists(os.path.join(stock_dir, tpl.format(ticker=ticker)))
+        ]
+        if missing_companions:
+            print(f"  {filename} 伴生文件缺失 ({', '.join(missing_companions)})，触发补采", flush=True)
+            fresh = False
     if fresh:
         return None
 
@@ -1084,6 +1107,8 @@ def main():
                         help="更新模式：price=仅行情+指标（选股/回测用）；daily=日更；periodic=低频；all=全部 (default: daily)")
     parser.add_argument('--freshness-config', dest='freshness_config',
                         help="可选的时效覆盖配置（JSON 文件，形如 {\"fund_flow\": {\"max_lag_trading_days\": 2}}）")
+    parser.add_argument('--ensure-companions', dest='ensure_companions', action='store_true',
+                        help="同时核验伴生文件（如研报/利润表/主财务指标）是否存在，缺失时触发采集")
     args = parser.parse_args()
 
     if args.freshness_config:
@@ -1105,17 +1130,23 @@ def main():
         print(f"  - {line}")
 
     reset_lag_warnings()
+    global _ENSURE_COMPANIONS
+    prev_ensure = _ENSURE_COMPANIONS
+    _ENSURE_COMPANIONS = bool(getattr(args, 'ensure_companions', False))
     failures = []
-    for t in tickers:
-        try:
-            if args.mode == 'price':
-                failures.extend(check_price_data(t, expected_date))
-            if args.mode in ('daily', 'all'):
-                failures.extend(check_daily_data(t, expected_date))
-            if args.mode in ('periodic', 'all'):
-                failures.extend(check_periodic_data(t, expected_date))
-        except Exception as e:
-            failures.append(f"{t} 检查过程异常: {e}")
+    try:
+        for t in tickers:
+            try:
+                if args.mode == 'price':
+                    failures.extend(check_price_data(t, expected_date))
+                if args.mode in ('daily', 'all'):
+                    failures.extend(check_daily_data(t, expected_date))
+                if args.mode in ('periodic', 'all'):
+                    failures.extend(check_periodic_data(t, expected_date))
+            except Exception as e:
+                failures.append(f"{t} 检查过程异常: {e}")
+    finally:
+        _ENSURE_COMPANIONS = prev_ensure
 
     # 未打标签的一律按核心处理（保守默认），只有显式标了 [非核心] 才降级为警告
     warnings = [f for f in failures if f.startswith('[非核心]')]

@@ -17,6 +17,12 @@ import json
 import requests
 import time
 import os
+import sys
+
+_PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, _PROJECT_ROOT)
+
 from config import DATA_DIR, AI_CONFIG, TRADING_RECORDS
 
 # 设置中文字体
@@ -379,36 +385,13 @@ class WeeklyStockAILocalAnalyzer:
     
     def get_ai_analysis(self, prompt):
         """获取本地Ollama AI分析结果"""
-        import ollama
-        
-        try:
-            # 使用配置文件中的AI模型配置
-            model = AI_CONFIG['model']
-            temperature = AI_CONFIG['temperature']
-            max_tokens = AI_CONFIG['max_tokens']
-            
-            from user_settings import describe_ai_backend
-            print(f"正在请求 {describe_ai_backend(AI_CONFIG)}...")
-            client = ollama.Client(host=AI_CONFIG.get('base_url', 'http://localhost:11434'))
-            
-            response = client.chat(
-                model=model,
-                messages=[
-                    {"role": "system", "content": "你是一位专业的金融分析师，擅长股票技术分析和投资建议。"},
-                    {"role": "user", "content": prompt}
-                ],
-                options={
-                    "temperature": temperature,  # 降低随机性，提高准确性
-                    "max_tokens": max_tokens  # 足够的响应长度
-                }
-            )
-            
-            return response['message']['content']
-        except Exception as e:
-            from user_settings import describe_ai_backend, format_ai_error_hint
-            print(f"调用 {describe_ai_backend(AI_CONFIG)} 时出错: {str(e)}")
-            # 返回精准的 AI 错误说明
-            return format_ai_error_hint(AI_CONFIG, e)
+        from llm_client import safe_get_ai_analysis
+        return safe_get_ai_analysis(
+            prompt,
+            ai_config=AI_CONFIG,
+            system_prompt="你是一位专业的金融分析师，擅长股票技术分析和投资建议。",
+            max_tokens_key="max_tokens",
+        )
     
     def save_analysis_to_md(self, analysis_content):
         """将分析结果保存为markdown文件"""

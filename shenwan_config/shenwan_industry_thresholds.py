@@ -117,11 +117,11 @@ class ShenwanIndustryThresholds:
         Returns:
             行业信息字典
         """
-        if self.level1_data is None:
+        if self.level1_data is None or not industry_name:
             return None
         
         # 查找匹配的行业
-        matches = self.level1_data[self.level1_data['行业名称'].str.contains(industry_name, na=False)]
+        matches = self.level1_data[self.level1_data['行业名称'].str.contains(str(industry_name), regex=False, na=False)]
         
         if len(matches) > 0:
             return matches.iloc[0].to_dict()
@@ -152,6 +152,17 @@ class ShenwanIndustryThresholds:
         # 3. 如果都没有，返回默认阈值
         return self._get_default_thresholds()
     
+    @staticmethod
+    def _num(mapping: Dict, key: str, default: float) -> float:
+        """安全读取数值字段（None 或 NaN 时返回默认值）。"""
+        val = mapping.get(key, default)
+        if val is None or pd.isna(val):
+            return default
+        try:
+            return float(val)
+        except (TypeError, ValueError):
+            return default
+
     def _build_thresholds_from_average(self, avg_data: Dict) -> Dict:
         """
         从行业平均数据构建阈值
@@ -162,34 +173,37 @@ class ShenwanIndustryThresholds:
         Returns:
             阈值字典
         """
+        div_avg = self._num(avg_data, '股息率_平均', 0.0)
+        cap_med = self._num(avg_data, '市值_中位数', 100.0)
+        growth_avg = self._num(avg_data, '净利润增长率_平均', 0.0)
         return {
             'threshold_source': f"申万三级行业({avg_data['行业代码']})",
             'base_data': avg_data,
             
             # 市盈率阈值（使用行业分位）
-            'pe_low': avg_data.get('市盈率TTM_25分位', 20),
-            'pe_medium': avg_data.get('市盈率TTM_中位数', 30),
-            'pe_high': avg_data.get('市盈率TTM_75分位', 50),
+            'pe_low': self._num(avg_data, '市盈率TTM_25分位', 20),
+            'pe_medium': self._num(avg_data, '市盈率TTM_中位数', 30),
+            'pe_high': self._num(avg_data, '市盈率TTM_75分位', 50),
             
             # 市净率阈值
-            'pb_low': avg_data.get('市净率_25分位', 1.5),
-            'pb_medium': avg_data.get('市净率_中位数', 2.5),
-            'pb_high': avg_data.get('市净率_75分位', 4.0),
+            'pb_low': self._num(avg_data, '市净率_25分位', 1.5),
+            'pb_medium': self._num(avg_data, '市净率_中位数', 2.5),
+            'pb_high': self._num(avg_data, '市净率_75分位', 4.0),
             
             # 股息率阈值
-            'dividend_high': avg_data.get('股息率_平均', 2.0) * 1.2 if avg_data.get('股息率_平均') else 3.0,
-            'dividend_medium': avg_data.get('股息率_平均', 2.0),
-            'dividend_low': avg_data.get('股息率_平均', 2.0) * 0.8 if avg_data.get('股息率_平均') else 1.0,
+            'dividend_high': div_avg * 1.2 if div_avg else 3.0,
+            'dividend_medium': self._num(avg_data, '股息率_平均', 2.0),
+            'dividend_low': div_avg * 0.8 if div_avg else 1.0,
             
             # 市值阈值（按行业调整）
-            'cap_large': avg_data.get('市值_中位数', 100) * 2.0,
-            'cap_medium': avg_data.get('市值_中位数', 100),
-            'cap_small': avg_data.get('市值_中位数', 100) * 0.5,
+            'cap_large': cap_med * 2.0,
+            'cap_medium': cap_med,
+            'cap_small': cap_med * 0.5,
             
             # 增长率阈值
-            'growth_strong': avg_data.get('净利润增长率_平均', 20) * 1.5 if avg_data.get('净利润增长率_平均') else 30,
-            'growth_medium': avg_data.get('净利润增长率_平均', 20) if avg_data.get('净利润增长率_平均') else 15,
-            'growth_low': avg_data.get('净利润增长率_平均', 20) * 0.5 if avg_data.get('净利润增长率_平均') else 5,
+            'growth_strong': growth_avg * 1.5 if growth_avg else 30,
+            'growth_medium': growth_avg if growth_avg else 15,
+            'growth_low': growth_avg * 0.5 if growth_avg else 5,
         }
     
     def _build_thresholds_from_level1(self, level1_info: Dict) -> Dict:
@@ -202,24 +216,27 @@ class ShenwanIndustryThresholds:
         Returns:
             阈值字典
         """
+        pe_base = self._num(level1_info, '静态市盈率', 30.0)
+        pb_base = self._num(level1_info, '市净率', 2.5)
+        div_base = self._num(level1_info, '静态股息率', 2.0)
         return {
             'threshold_source': f"申万一级行业({level1_info['行业名称']})",
             'base_data': level1_info,
             
             # 使用一级行业静态市盈率作为基准
-            'pe_low': level1_info.get('静态市盈率', 30) * 0.6,
-            'pe_medium': level1_info.get('静态市盈率', 30),
-            'pe_high': level1_info.get('静态市盈率', 30) * 1.5,
+            'pe_low': pe_base * 0.6,
+            'pe_medium': pe_base,
+            'pe_high': pe_base * 1.5,
             
             # 市净率
-            'pb_low': level1_info.get('市净率', 2.5) * 0.7,
-            'pb_medium': level1_info.get('市净率', 2.5),
-            'pb_high': level1_info.get('市净率', 2.5) * 1.5,
+            'pb_low': pb_base * 0.7,
+            'pb_medium': pb_base,
+            'pb_high': pb_base * 1.5,
             
             # 股息率
-            'dividend_high': level1_info.get('静态股息率', 2.0) * 1.5,
-            'dividend_medium': level1_info.get('静态股息率', 2.0),
-            'dividend_low': level1_info.get('静态股息率', 2.0) * 0.7,
+            'dividend_high': div_base * 1.5,
+            'dividend_medium': div_base,
+            'dividend_low': div_base * 0.7,
             
             # 市值（一级行业没有，用默认）
             'cap_large': 500,

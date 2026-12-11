@@ -260,11 +260,14 @@ def ensure_stock_15m(
         pass
 
     import data_hub
-    remote_df, src_name = data_hub.fetch_with_source(
-        "stock_kline_15m",
-        symbol=full_code,
-        datalen=MAX_15M_BARS,
-    )
+    try:
+        remote_df, src_name = data_hub.fetch_with_source(
+            "stock_kline_15m",
+            symbol=full_code,
+            datalen=MAX_15M_BARS,
+        )
+    except Exception:
+        remote_df, src_name = None, "error"
     if remote_df is None or remote_df.empty:
         if cached_df is not None and not cached_df.empty:
             sliced = cached_df[cached_df["date"] <= asof_dash].reset_index(drop=True) if asof_dash else cached_df

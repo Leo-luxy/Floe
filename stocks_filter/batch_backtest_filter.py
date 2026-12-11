@@ -96,16 +96,6 @@ def _decode_cmd_output(raw) -> str:
         return data.decode('gb18030', errors='replace')
 
 
-def _script_command_args(rel_or_abs_script: str, *extra_args):
-    """构造子进程参数列表（绕过 Windows cmd.exe 引号剥离与壳层转义问题）。"""
-    if _ap is not None and hasattr(_ap, 'python_script_argv'):
-        return _ap.python_script_argv(rel_or_abs_script, *extra_args)
-    exe = sys.executable or 'python'
-    if getattr(sys, 'frozen', False):
-        return [exe, '--run-script', rel_or_abs_script, *[str(a) for a in extra_args]]
-    return [exe, rel_or_abs_script, *[str(a) for a in extra_args]]
-
-
 def _format_cmd_display(cmd) -> str:
     if isinstance(cmd, (list, tuple)):
         return ' '.join(
@@ -211,8 +201,7 @@ def normalize_ticker(value):
 
 
 def file_hash(path):
-    with open(path, 'rb') as fh:
-        return hashlib.sha256(fh.read()).hexdigest()
+    return backtest_artifacts.file_sha256(path)
 
 
 def get_stock_list(input_file):

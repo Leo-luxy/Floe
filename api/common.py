@@ -32,14 +32,34 @@ def _load_task_status():
             print(f"  加载任务状态缓存失败: {e}")
     return {}
 
+_task_status_lock = threading.RLock()
+_MAX_PERSISTED_TASKS = 200
+
+
 def _save_task_status():
-    """将 task_status 持久化到文件"""
+    """将 task_status 原子持久化到文件（仅保留最近 200 条终态记录）"""
     try:
-        # 只保存非 running 状态的任务（running 的任务重启后无法恢复）
-        saved = {k: v for k, v in task_status.items()
-                 if v.get('status') in ('completed', 'failed', 'not_found')}
-        with open(TASK_STATUS_FILE, 'w', encoding='utf-8') as f:
-            json.dump(saved, f, ensure_ascii=False, indent=2)
+        with _task_status_lock:
+            for _ in range(3):
+                try:
+                    snapshot = dict(task_status)
+                    break
+                except RuntimeError:
+                    snapshot = {}
+            # 只保存非 running 状态的任务（running 的任务重启后无法恢复）
+            saved = {
+                k: v for k, v in snapshot.items()
+                if isinstance(v, dict) and v.get('status') in ('completed', 'failed', 'not_found')
+            }
+            if len(saved) > _MAX_PERSISTED_TASKS:
+                keys = list(saved.keys())[-_MAX_PERSISTED_TASKS:]
+                saved = {k: saved[k] for k in keys}
+        content = json.dumps(saved, ensure_ascii=False, indent=2)
+        if _ap is not None and hasattr(_ap, 'atomic_write_text'):
+            _ap.atomic_write_text(TASK_STATUS_FILE, content, encoding='utf-8')
+        else:
+            with open(TASK_STATUS_FILE, 'w', encoding='utf-8') as f:
+                f.write(content)
     except Exception as e:
         print(f"  保存任务状态缓存失败: {e}")
 
@@ -267,7 +287,6 @@ def cleanup_old_full_analysis_subreports(
 # ============================================================
 # 统一任务队列和状态管理
 # ============================================================
-task_queue = queue.Queue()
 task_status = _load_task_status()
 
 _active_task_lock = threading.RLock()
@@ -562,7 +581,7 @@ def _normalize_step(step):
 
 def _step_timeout_seconds(step_name):
     """根据步骤类型设置不同的超时时间（秒）。"""
-    if step_name.startswith('[采集]') and ('日更数据' in step_name or '全量证据复核' in step_name):
+    if step_name.startswith('[采集]') and ('日更数据' in step_name or '全量证据复核' in step_name or '全量数据按需更新' in step_name):
         # 统一核验步骤串行检查 6~13 项数据，内部每条采集命令另有 240 秒上限
         return 1200
     if step_name.startswith('[采集]'):
@@ -694,22 +713,13 @@ def run_analysis_task(task_id: str, stock_code: str, task_type: str):
         # 补充性质的数据源用第三项 {'critical': False} 标注：失败不阻断主流程，
         # 但任务最终会带 degraded=True + warnings，前端显式展示降级。
         steps = [
-            # --- 数据采集 ---
-            ('[采集] 低频数据', f'python stock_company_info_collector.py --ticker {full_stock_code}', {'critical': False}),
-            ('[采集] 北向资金', f'python north_holdings.py --ticker {full_stock_code}', {'critical': False}),
-            ('[采集] 财务指标', f'python financial_indicators_collector.py --ticker {full_stock_code}', {'critical': False}),
-            ('[采集] 东方财富财务', f'python em_financial_collector.py --ticker {full_stock_code}', {'critical': False}),
-            ('[采集] 计算财务指标', f'python calculate_financial_indicators.py --ticker {full_stock_code}', {'critical': False}),
-            ('[采集] 日更数据', f'python check_data_updates.py --ticker {full_stock_code}'),
-            ('[采集] 业绩预告与分红', f'python important_missing_data_collector.py --ticker {full_stock_code}', {'critical': False}),
-            ('[采集] 前十大股东', f'python shareholders_collector.py --ticker {full_stock_code}', {'critical': False}),
-            ('[采集] 股东户数', f'python shareholder_num_collector.py --ticker {full_stock_code}', {'critical': False}),
-            ('[采集] 机构持股', f'python org_hold_collector.py --ticker {full_stock_code}', {'critical': False}),
+            # --- 数据采集（仅直采未纳入 check_data_updates 的 F10/申万扩展项，其余统一按分级时效按需更新） ---
             ('[采集] 东财F10数据', f'python eastmoney_fetcher.py --type all --ticker {full_stock_code}', {'critical': False}),
             ('[采集] 申万行业', f'python shenwan_industry_collector.py --ticker {full_stock_code}', {'critical': False}),
-            # 所有采集完成后统一复核，先写完整证据状态，再生成任何维度报告。
-            ('[采集] 全量证据复核', f'python check_data_updates.py --mode all --ticker {full_stock_code}'),
-            # --- 技术指标 ---
+            # 统一按分级时效补采全部日更与低频核心/非核心数据源，并核验伴生产物与证据状态
+            ('[采集] 全量数据按需更新与证据复核', f'python check_data_updates.py --mode all --ensure-companions --ticker {full_stock_code}'),
+            # --- 衍生指标计算 ---
+            ('[计算] 综合财务指标', f'python calculate_financial_indicators.py --ticker {full_stock_code}', {'critical': False}),
             ('[计算] 技术趋势数据', f'python calculate_technical_trend_ds.py --ticker {full_stock_code}'),
             # --- 各方面详细分析报告（MD） ---
             ('[分析] 财务报表分析', f'python analyze_financial_statements.py --ticker {full_stock_code}'),

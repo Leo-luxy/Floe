@@ -1,5 +1,6 @@
 from flask import Blueprint, request, jsonify
 import os
+import queue
 import sys
 import subprocess
 import threading
@@ -304,18 +305,20 @@ def _set_step_progress(task_id, value, label):
     task['progress_label'] = label or ''
 
 
-def run_command_with_output(task_id, cmd, cwd, description):
+def run_command_with_output(task_id, cmd, cwd, description, timeout_seconds=1800):
     messages = selection_tasks[task_id]['messages']
     messages.append(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {description}")
-    
+
     try:
         env = _ap.subprocess_env() if _ap is not None else os.environ.copy()
         env['FLOE_SUBPROCESS'] = '1'
         env['PYTHONUNBUFFERED'] = '1'
-        
+
         popen_extra = {}
         if os.name == 'nt':
             popen_extra['creationflags'] = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+        else:
+            popen_extra['start_new_session'] = True
 
         process = subprocess.Popen(
             cmd,
@@ -327,30 +330,74 @@ def run_command_with_output(task_id, cmd, cwd, description):
             env=env,
             **popen_extra,
         )
-        
+
+        def _decode(raw_line):
+            if isinstance(raw_line, str):
+                return raw_line
+            if _ap is not None and hasattr(_ap, 'decode_subprocess_bytes'):
+                return _ap.decode_subprocess_bytes(raw_line)
+            try:
+                return raw_line.decode('utf-8')
+            except UnicodeDecodeError:
+                return raw_line.decode('gb18030', errors='replace')
+
+        out_queue = queue.Queue()
+        reader_done = threading.Event()
+
+        def _reader():
+            try:
+                while True:
+                    raw_line = process.stdout.readline()
+                    if not raw_line:
+                        break
+                    out_queue.put(_decode(raw_line))
+            except Exception:
+                pass
+            finally:
+                reader_done.set()
+
+        reader_thread = threading.Thread(target=_reader, name='sel-stream-reader', daemon=True)
+        reader_thread.start()
+
+        deadline = time.monotonic() + float(timeout_seconds)
+        poll_fn = getattr(process, 'poll', None)
         while True:
-            raw_line = process.stdout.readline()
-            if not raw_line and process.poll() is not None:
-                break
-            if raw_line:
-                if _ap is not None and hasattr(_ap, 'decode_subprocess_bytes'):
-                    line = _ap.decode_subprocess_bytes(raw_line)
-                else:
-                    try:
-                        line = raw_line.decode('utf-8')
-                    except UnicodeDecodeError:
-                        line = raw_line.decode('gb18030', errors='replace')
-                clean_line = line.strip()
-                if clean_line:
-                    messages.append(clean_line)
-                _update_step_progress(task_id, line)
-        
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                if _ap is not None and hasattr(_ap, 'terminate_process_tree'):
+                    _ap.terminate_process_tree(process)
+                try:
+                    if process.stdout:
+                        process.stdout.close()
+                except Exception:
+                    pass
+                messages.append(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {description} 超时（超过 {int(timeout_seconds)} 秒），已终止进程")
+                return 124
+
+            try:
+                line = out_queue.get(timeout=min(0.1, remaining))
+            except queue.Empty:
+                exited = (poll_fn() is not None) if callable(poll_fn) else reader_done.is_set()
+                if exited and reader_done.is_set() and out_queue.empty():
+                    break
+                continue
+
+            clean_line = line.strip()
+            if clean_line:
+                messages.append(clean_line)
+            _update_step_progress(task_id, line)
+
         return_code = process.wait()
+        try:
+            if process.stdout:
+                process.stdout.close()
+        except Exception:
+            pass
         if return_code == 0:
             messages.append(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {description} 完成")
         else:
             messages.append(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {description} 失败，返回码: {return_code}")
-        
+
         return return_code
     except Exception as e:
         messages.append(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {description} 异常: {str(e)}")

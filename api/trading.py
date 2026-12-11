@@ -1,14 +1,17 @@
 # api/trading.py
 # 买卖记录台账与历史/持仓收益核算 API
 import csv
+from datetime import datetime
 import json
+import math
 import os
 import re
 import sys
+import threading
 import urllib.request
 from flask import Blueprint, jsonify, request
 
-from .common import get_exchange_suffix
+from .common import get_exchange_suffix, normalize_stock_code
 
 project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if project_root not in sys.path:
@@ -20,43 +23,54 @@ try:
     TRADING_RECORDS_FILE = _ap.get_trading_records_file()
     DATA_DIR = _ap.get_data_dir()
 except Exception:
+    import app_paths as _ap
     TRADING_RECORDS_FILE = os.path.join(project_root, 'trading_records.py')
     DATA_DIR = os.path.join(project_root, 'data')
 
+_records_lock = threading.RLock()
+_DATE_RE = re.compile(r'^\d{4}-\d{2}-\d{2}$')
+
 
 def _load_records_dict():
-    """直接读取 TRADING_RECORDS_FILE，不存在时返回空字典。"""
-    if not os.path.isfile(TRADING_RECORDS_FILE):
-        return {}
-    ns = {}
-    with open(TRADING_RECORDS_FILE, 'r', encoding='utf-8') as fh:
-        exec(fh.read(), ns)
-    raw = ns.get('TRADING_RECORDS') or {}
-    return {str(k): list(v or []) for k, v in raw.items()}
+    """安全解析 TRADING_RECORDS_FILE，不存在时返回空字典。"""
+    with _records_lock:
+        if not os.path.isfile(TRADING_RECORDS_FILE):
+            return {}
+        with open(TRADING_RECORDS_FILE, 'r', encoding='utf-8') as fh:
+            raw_text = fh.read()
+        raw = _ap.parse_python_literal_assignment(raw_text, 'TRADING_RECORDS', dict) or {}
+        return {str(k): list(v or []) for k, v in raw.items()}
 
 
 def _save_records_dict(records_dict):
-    """格式化保存 TRADING_RECORDS 到 trading_records.py。"""
-    lines = [
-        '# trading_records.py',
-        '# 交易记录配置',
-        '',
-        'TRADING_RECORDS = {',
-    ]
-    for stock, records in records_dict.items():
-        if not records:
-            continue
-        lines.append(f"    '{stock}': [")
-        for idx, rec in enumerate(records):
-            comma = ',' if idx < len(records) - 1 else ''
-            lines.append(
-                f"        {{'date': '{rec['date']}', 'type': '{rec['type']}', "
-                f"'price': {round(float(rec['price']), 3)}, 'shares': {int(rec['shares'])}}}{comma}"
-            )
-        lines.append('    ],')
-    lines.append('}\n')
-    with open(TRADING_RECORDS_FILE, 'w', encoding='utf-8') as fh:
-        fh.write('\n'.join(lines))
+    """格式化并原子保存 TRADING_RECORDS 到 trading_records.py。"""
+    with _records_lock:
+        lines = [
+            '# trading_records.py',
+            '# 交易记录配置',
+            '',
+            'TRADING_RECORDS = {',
+        ]
+        for stock, records in records_dict.items():
+            if not records:
+                continue
+            lines.append(f"    {repr(str(stock))}: [")
+            for idx, rec in enumerate(records):
+                price_val = float(rec['price'])
+                if not math.isfinite(price_val) or price_val <= 0:
+                    raise ValueError(f"非法价格: {rec.get('price')!r}")
+                shares_val = rec['shares']
+                if isinstance(shares_val, bool):
+                    raise ValueError(f"非法股数: {shares_val!r}")
+                shares_int = int(shares_val)
+                comma = ',' if idx < len(records) - 1 else ''
+                lines.append(
+                    f"        {{'date': {repr(str(rec['date']))}, 'type': {repr(str(rec['type']))}, "
+                    f"'price': {round(price_val, 3)}, 'shares': {shares_int}}}{comma}"
+                )
+            lines.append('    ],')
+        lines.append('}\n')
+        _ap.atomic_write_text(TRADING_RECORDS_FILE, '\n'.join(lines), encoding='utf-8')
 
 
 def _resolve_latest_quote(ticker, allow_remote=True):
@@ -257,8 +271,7 @@ def compute_stock_fifo_pnl(ticker, records, latest_price=None, stock_name='', pr
 @trading_bp.route('/trading_records/<stock_code>')
 def get_trading_records(stock_code):
     """获取单只股票的交易记录"""
-    clean = str(stock_code or '').strip().upper()
-    full_stock_code = clean if re.fullmatch(r'\d{6}\.(SH|SZ|BJ)', clean) else clean + get_exchange_suffix(clean)
+    full_stock_code = normalize_stock_code(stock_code)
     allow_remote = request.args.get('offline') != '1'
     try:
         records_dict = _load_records_dict()
@@ -352,30 +365,45 @@ def add_trading_record():
     """添加交易记录"""
     data = request.get_json(silent=True) or {}
     stock_code = str(data.get('stock_code', '')).strip()
-    date = str(data.get('date', '')).strip()
+    date_str = str(data.get('date', '')).strip()
     trade_type = str(data.get('type', '')).strip()
+    raw_price = data.get('price', 0)
+    raw_shares = data.get('shares', 0)
+    if isinstance(raw_price, bool) or isinstance(raw_shares, bool):
+        return jsonify({'success': False, 'message': '价格与股数格式不正确'})
     try:
-        price = round(float(data.get('price', 0)), 3)
-        shares = int(data.get('shares', 0))
+        price_val = float(raw_price)
+        if not math.isfinite(price_val):
+            return jsonify({'success': False, 'message': '价格格式不正确'})
+        price = round(price_val, 3)
+        shares = int(raw_shares)
     except (TypeError, ValueError):
         return jsonify({'success': False, 'message': '价格与股数格式不正确'})
 
     if not stock_code or len(stock_code) != 6 or not stock_code.isdigit():
         return jsonify({'success': False, 'message': '请输入6位数字的股票代码'})
 
-    if not date or trade_type not in ('buy', 'sell') or price <= 0 or shares <= 0:
+    if not _DATE_RE.fullmatch(date_str):
+        return jsonify({'success': False, 'message': '日期格式应为 YYYY-MM-DD'})
+    try:
+        datetime.strptime(date_str, '%Y-%m-%d')
+    except ValueError:
+        return jsonify({'success': False, 'message': '请输入有效的交易日期'})
+
+    if trade_type not in ('buy', 'sell') or price <= 0 or shares <= 0:
         return jsonify({'success': False, 'message': '请填写完整的交易信息'})
 
     full_stock_code = stock_code + get_exchange_suffix(stock_code)
     try:
-        records_dict = _load_records_dict()
-        records_dict.setdefault(full_stock_code, []).append({
-            'date': date,
-            'type': trade_type,
-            'price': price,
-            'shares': shares,
-        })
-        _save_records_dict(records_dict)
+        with _records_lock:
+            records_dict = _load_records_dict()
+            records_dict.setdefault(full_stock_code, []).append({
+                'date': date_str,
+                'type': trade_type,
+                'price': price,
+                'shares': shares,
+            })
+            _save_records_dict(records_dict)
         stock_name = ''
         try:
             import stock_name_store
@@ -400,19 +428,20 @@ def delete_trading_record():
     data = request.get_json(silent=True) or {}
     raw_code = str(data.get('stock_code', '')).strip().upper()
     index = data.get('index')
-    if not raw_code or not isinstance(index, int):
+    if not raw_code or isinstance(index, bool) or not isinstance(index, int):
         return jsonify({'success': False, 'message': '参数不完整'})
 
-    full_code = raw_code if re.fullmatch(r'\d{6}\.(SH|SZ|BJ)', raw_code) else raw_code + get_exchange_suffix(raw_code)
+    full_code = normalize_stock_code(raw_code)
     try:
-        records_dict = _load_records_dict()
-        recs = records_dict.get(full_code, [])
-        if index < 0 or index >= len(recs):
-            return jsonify({'success': False, 'message': '未找到指定的交易记录'})
-        recs.pop(index)
-        if not recs:
-            records_dict.pop(full_code, None)
-        _save_records_dict(records_dict)
+        with _records_lock:
+            records_dict = _load_records_dict()
+            recs = records_dict.get(full_code, [])
+            if index < 0 or index >= len(recs):
+                return jsonify({'success': False, 'message': '未找到指定的交易记录'})
+            recs.pop(index)
+            if not recs:
+                records_dict.pop(full_code, None)
+            _save_records_dict(records_dict)
         return jsonify({'success': True, 'message': '已删除该条成交记录'})
     except Exception as exc:
         return jsonify({'success': False, 'message': f'删除失败：{exc}'})

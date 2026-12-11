@@ -136,17 +136,27 @@ class FloeDesktopBridge:
 
     def notify(self, title: str, message: str) -> bool:
         """发送操作系统级原生通知（macOS Notification Center / Linux notify-send）。"""
-        clean_title = str(title or 'Floe').replace('"', "'")[:80]
-        clean_msg = str(message or '').replace('"', "'")[:200]
+        clean_title = str(title or 'Floe')[:80]
+        clean_msg = str(message or '')[:200]
         try:
             if sys.platform == 'darwin':
-                apple_script = f'display notification "{clean_msg}" with title "{clean_title}"'
-                subprocess.Popen(['osascript', '-e', apple_script],
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                apple_script = (
+                    'on run argv\n'
+                    'display notification (item 1 of argv) with title (item 2 of argv)\n'
+                    'end run'
+                )
+                subprocess.Popen(
+                    ['osascript', '-e', apple_script, clean_msg, clean_title],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
                 return True
             if sys.platform.startswith('linux'):
-                subprocess.Popen(['notify-send', clean_title, clean_msg],
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                subprocess.Popen(
+                    ['notify-send', clean_title, clean_msg],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
                 return True
         except Exception:
             pass
@@ -220,6 +230,14 @@ def _install_macos_menubar(window_obj, server_url: str, bridge: FloeDesktopBridg
             def openDataFolder_(self, _sender):
                 bridge.open_data_dir()
 
+            def checkUpdates_(self, _sender):
+                self.showMainWindow_(_sender)
+                try:
+                    if window_obj is not None:
+                        window_obj.evaluate_js('window.openSoftwareUpdateCheck && window.openSoftwareUpdateCheck(true)')
+                except Exception:
+                    pass
+
             def quitFloe_(self, _sender):
                 try:
                     if window_obj is not None:
@@ -276,6 +294,14 @@ def _install_macos_menubar(window_obj, server_url: str, bridge: FloeDesktopBridg
             dir_item.setTarget_(delegate)
             menu.addItem_(dir_item)
 
+            upd_item = AppKit.NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
+                'Check for Updates...' if is_en else '检查软件更新...',
+                'checkUpdates:',
+                '',
+            )
+            upd_item.setTarget_(delegate)
+            menu.addItem_(upd_item)
+
             menu.addItem_(AppKit.NSMenuItem.separatorItem())
             quit_item = AppKit.NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
                 'Quit Floe' if is_en else '退出 Floe',
@@ -325,6 +351,14 @@ def _install_cross_platform_tray(window_obj, server_url: str, bridge: FloeDeskto
         def _on_dir(icon, item):
             bridge.open_data_dir()
 
+        def _on_check_updates(icon, item):
+            _on_show(icon, item)
+            try:
+                if window_obj is not None:
+                    window_obj.evaluate_js('window.openSoftwareUpdateCheck && window.openSoftwareUpdateCheck(true)')
+            except Exception:
+                pass
+
         def _on_quit(icon, item):
             icon.stop()
             try:
@@ -342,6 +376,7 @@ def _install_cross_platform_tray(window_obj, server_url: str, bridge: FloeDeskto
                 pystray.MenuItem('Show Floe Workbench' if is_en else '显示 Floe 主工作台', _on_show, default=True),
                 pystray.MenuItem('Open in Browser' if is_en else '在浏览器中打开', _on_web),
                 pystray.MenuItem('Open Data Directory' if is_en else '打开本地数据目录', _on_dir),
+                pystray.MenuItem('Check for Updates...' if is_en else '检查软件更新...', _on_check_updates),
                 pystray.Menu.SEPARATOR,
                 pystray.MenuItem('Quit Floe' if is_en else '退出 Floe', _on_quit),
             ),
@@ -419,6 +454,7 @@ def main():
         except OSError:
             pass
 
+    import updater
     import user_settings as us
     import version
     import web_ui
@@ -430,6 +466,7 @@ def main():
 
     url = f'http://127.0.0.1:{port}'
     force_web = ('--web' in args or '--no-gui' in args or os.environ.get('FLOE_WEB_ONLY') == '1')
+    dev_flag = ('--dev' in args)
 
     # 若非强制浏览器模式，尝试加载原生桌面窗口引擎 pywebview
     webview_mod = None
@@ -441,6 +478,7 @@ def main():
             print(f'提示：未检测到桌面窗口组件 ({exc})，自动切换为浏览器模式启动。')
 
     if webview_mod is None:
+        updater.register_runtime_context(mode='web', port=port, dev_flag=dev_flag)
         print(f'🐧 {version.APP_NAME} v{version.APP_VERSION} 已启动：{url}')
         if '--no-browser' not in args:
             threading.Timer(0.8, lambda: webbrowser.open(url)).start()
@@ -466,6 +504,13 @@ def main():
         height=900,
         min_size=(1024, 680),
         text_select=True,
+    )
+    updater.register_runtime_context(
+        mode='desktop',
+        port=port,
+        dev_flag=dev_flag,
+        window_getter=lambda: win,
+        tray_getter=lambda: _STATUS_BAR_REFS.get('tray'),
     )
 
     def _on_gui_ready():

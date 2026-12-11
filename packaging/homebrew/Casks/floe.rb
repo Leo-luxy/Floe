@@ -1,7 +1,7 @@
 cask "floe" do
   arch arm: "arm64", intel: "x64"
 
-  version "2.3.1"
+  version "2.4.0"
   sha256 arm:   "d49a19d030a243b4668b259e17534e0ebc6ef6420481a07ffccd6f2378edb8a8",
          intel: "5f39f245b804fef181e18e333a4d65992ae15eeecae34e6002662e0f030f89f7"
 
@@ -20,9 +20,9 @@ cask "floe" do
   app "Floe.app"
   binary "#{appdir}/Floe.app/Contents/MacOS/floe"
 
-  postflight_steps do
+  postflight do
     # 开源免付费公证分发：自动移除浏览器/下载产生的隔离扩展属性，使普通用户双击即可直接启动
-    run "/usr/bin/xattr", args: ["-cr", "{{appdir}}/Floe.app"], must_succeed: false
+    system_command "/usr/bin/xattr", args: ["-cr", "#{appdir}/Floe.app"], must_succeed: false
   end
 
   zap trash: [

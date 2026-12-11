@@ -27,23 +27,7 @@ except Exception:
     apply_collector_socket_timeout = None
 
 import data_hub
-
-class DateEncoder(json.JSONEncoder):
-    """自定义JSON编码器，处理日期对象"""
-    def default(self, obj):
-        if isinstance(obj, (date, datetime)):
-            try:
-                return obj.strftime('%Y-%m-%d')
-            except:
-                return None
-        elif isinstance(obj, pd.Timestamp):
-            try:
-                if pd.isna(obj):
-                    return None
-                return obj.strftime('%Y-%m-%d')
-            except:
-                return None
-        return super().default(obj)
+from collector_utils import DateEncoder
 
 def get_stock_financial_indicators(ticker):
     """获取单个股票的财务指标"""
@@ -51,7 +35,7 @@ def get_stock_financial_indicators(ticker):
     
     # 解析股票代码
     code = ticker.split('.')[0]
-    market = 'sh' if ticker.endswith('.SH') else 'sz'
+    market = 'bj' if ticker.endswith('.BJ') else ('sh' if ticker.endswith('.SH') else 'sz')
     
     # 构建股票文件夹路径
     stock_dir = os.path.join(DATA_DIR, ticker)
