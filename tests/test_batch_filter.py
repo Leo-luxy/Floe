@@ -273,5 +273,166 @@ class TestWriteHoldings(FilterTestBase):
             self.assertEqual(json.load(fh)['holdings'], 0)
 
 
+class TestInprocessPerformanceAndTimeouts(FilterTestBase):
+    """进程内提速路径、超时区分与分级节流回归测试。"""
+
+    def test_inprocess_indicator_and_backtest_end_to_end_without_subprocess(self):
+        """未 mock run_command* 时，process_single_stock 应走进程内路径完成指标与回测。"""
+        import numpy as np
+        import indicator_provenance
+
+        n = 160
+        dates = pd.bdate_range(end='2026-11-12', periods=n)
+        close = 10.0 + np.arange(n) * 0.05
+        qfq = pd.DataFrame({
+            'date': dates.strftime('%Y-%m-%d'),
+            'open': close - 0.05,
+            'high': close + 0.15,
+            'low': close - 0.15,
+            'close': close,
+            'volume': np.full(n, 1_000_000.0),
+            'amount': close * 1_000_000.0,
+            'outstanding_share': np.full(n, 100_000_000.0),
+            'turnover': np.full(n, 0.01),
+        })
+        qfq.to_csv(os.path.join(self.tmp.name, self.ticker, f'{self.ticker}_qfq.csv'), index=False)
+
+        # 使用真实 source_manifest（不沿用 FilterTestBase 的假 manifest）
+        self.manifest_patch.stop()
+        try:
+            self.assertTrue(bf._use_inprocess_runner())
+            with mock.patch.object(bf.subprocess, 'Popen') as mock_popen:
+                outcome, payload, asof = bf.process_single_stock(
+                    self.ticker, skip_data_collection=True, skip_indicators=True, expected_asof='20261112'
+                )
+            mock_popen.assert_not_called()
+            self.assertIn(outcome, ('flat', 'holding'))
+            self.assertEqual(asof, '20261112')
+            meta = indicator_provenance.validate_indicators(
+                self.ticker, data_dir=self.tmp.name, expected_asof='20261112'
+            )
+            self.assertEqual(meta['data_asof'], '20261112')
+        finally:
+            self.manifest_patch.start()
+
+    def test_run_command_with_output_idle_timeout_and_batch_default(self):
+        """验证无输出卡死触发 124、持续输出不被误杀、批筛默认总超时为 7200s。"""
+        import api.stock_selection as sel_api
+
+        # 1) 卡死无输出子进程：应触发 idle_timeout_seconds 并返回 124
+        sel_api.selection_tasks['idle_kill'] = {'status': 'running', 'progress': 0, 'messages': []}
+        try:
+            rc_idle = sel_api.run_command_with_output(
+                'idle_kill',
+                [sys.executable, '-c', 'import time; time.sleep(5)'],
+                PROJECT_ROOT,
+                '模拟卡死步骤',
+                timeout_seconds=10,
+                idle_timeout_seconds=0.3,
+            )
+            self.assertEqual(rc_idle, 124)
+            joined_idle = '\n'.join(sel_api.selection_tasks['idle_kill']['messages'])
+            self.assertIn('无输出', joined_idle)
+        finally:
+            sel_api.selection_tasks.pop('idle_kill', None)
+
+        # 2) 持续有输出（总耗时 > idle_timeout，但间隔 < idle_timeout）：应正常完成返回 0
+        sel_api.selection_tasks['active_ok'] = {'status': 'running', 'progress': 0, 'messages': []}
+        try:
+            rc_ok = sel_api.run_command_with_output(
+                'active_ok',
+                [
+                    sys.executable,
+                    '-c',
+                    'import time\nfor i in range(4):\n print(f"[{i+1}/4] step", flush=True)\n time.sleep(0.15)',
+                ],
+                PROJECT_ROOT,
+                '模拟持续输出步骤',
+                timeout_seconds=10,
+                idle_timeout_seconds=0.35,
+            )
+            self.assertEqual(rc_ok, 0)
+        finally:
+            sel_api.selection_tasks.pop('active_ok', None)
+
+        # 3) batch_backtest_filter.py 默认总超时放宽至 7200 秒，且不与短 idle_timeout 冲突
+        captured_timeout = []
+
+        class _QuickProc:
+            def __init__(self):
+                import io
+                self.stdout = io.BytesIO(b'[1/1] ok\n')
+            def poll(self):
+                return 0
+            def wait(self):
+                return 0
+
+        orig_monotonic = sel_api.time.monotonic
+        sel_api.selection_tasks['batch_timeout_default'] = {'status': 'running', 'progress': 0, 'messages': []}
+        try:
+            with mock.patch.object(sel_api.subprocess, 'Popen', return_value=_QuickProc()):
+                # 观察传给 out_queue.get 前计算出来的总超时日志只在超时触发时打印，
+                # 这里通过 fake monotonic 跳到 +7199 / +7201 验证精确阈值 7200s
+                class _HangingProc:
+                    def __init__(self):
+                        import io
+                        self.stdout = io.BytesIO(b'')
+                        self.killed = False
+                    def poll(self):
+                        return None
+                    def kill(self):
+                        self.killed = True
+                    def wait(self):
+                        return -9
+
+                ticks = iter([0.0, 10.0, 7199.0, 7201.0])
+                def _fake_monotonic():
+                    try:
+                        val = next(ticks)
+                    except StopIteration:
+                        val = 7201.0
+                    captured_timeout.append(val)
+                    return val
+
+                with mock.patch.object(sel_api.subprocess, 'Popen', return_value=_HangingProc()), \
+                     mock.patch.object(sel_api.time, 'monotonic', side_effect=_fake_monotonic), \
+                     mock.patch.object(sel_api, '_terminate_timed_out_process'):
+                    rc_default = sel_api.run_command_with_output(
+                        'batch_timeout_default',
+                        [sys.executable, 'stocks_filter/batch_backtest_filter.py'],
+                        PROJECT_ROOT,
+                        '批量回测默认超时检查',
+                        idle_timeout_seconds=0,
+                    )
+                self.assertEqual(rc_default, 124)
+                joined_msg = '\n'.join(sel_api.selection_tasks['batch_timeout_default']['messages'])
+                self.assertIn('超过 7200 秒', joined_msg)
+        finally:
+            sel_api.time.monotonic = orig_monotonic
+            sel_api.selection_tasks.pop('batch_timeout_default', None)
+
+    def test_data_collector_sleep_varies_by_source(self):
+        """验证 data_collector._sleep_between_fetches 按实际命中的数据源分级节流。"""
+        import data_collector as dc
+
+        old_src = dc._LAST_FETCH_SOURCE
+        try:
+            dc._LAST_FETCH_SOURCE = 'sina'
+            with mock.patch.object(dc.time, 'sleep') as sleep_mock:
+                dc._sleep_between_fetches()
+            sina_delay = sleep_mock.call_args.args[0]
+            self.assertGreaterEqual(sina_delay, 0.8)
+            self.assertLessEqual(sina_delay, 1.5)
+
+            dc._LAST_FETCH_SOURCE = 'eastmoney'
+            with mock.patch.object(dc.time, 'sleep') as sleep_mock:
+                dc._sleep_between_fetches()
+            em_delay = sleep_mock.call_args.args[0]
+            self.assertGreaterEqual(em_delay, 0.15)
+            self.assertLessEqual(em_delay, 0.35)
+        finally:
+            dc._LAST_FETCH_SOURCE = old_src
+
+
 if __name__ == '__main__':
     unittest.main()

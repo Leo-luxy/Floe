@@ -1,7 +1,7 @@
 cask "floe" do
   arch arm: "arm64", intel: "x64"
 
-  version "2.4.0"
+  version "2.4.1"
   sha256 arm:   "dbc9f8da1facf45015fcf41c23aa015cff7a28836628d94eff3765a4e0183445",
          intel: "90d660a3b4916fabd7010b95c7467d1ffbdd276e8fd84352138662618da0252c"
 

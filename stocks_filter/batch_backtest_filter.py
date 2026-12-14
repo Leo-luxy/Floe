@@ -22,6 +22,8 @@ import subprocess
 import json
 import argparse
 import hashlib
+import importlib
+import importlib.util
 import uuid
 import re
 from contextlib import contextmanager
@@ -156,6 +158,133 @@ def run_command(cmd, description):
     return run_command_status(cmd, description) == 0
 
 
+_ORIG_RUN_COMMAND_STATUS = run_command_status
+_ORIG_RUN_COMMAND = run_command
+_ORIG_SUBPROCESS_RUN = subprocess.run
+_INPROCESS_MODULES = {}
+_DATA_COLLECTOR_TIMEOUT_READY = False
+
+
+def _use_inprocess_runner() -> bool:
+    """当测试未 mock run_command_status / run_command / subprocess.run 时，启用进程内直调以消除冷启动开销。"""
+    return (
+        (run_command_status is _ORIG_RUN_COMMAND_STATUS)
+        and (run_command is _ORIG_RUN_COMMAND)
+        and (subprocess.run is _ORIG_SUBPROCESS_RUN)
+    )
+
+
+def _load_inprocess_module(module_name: str, rel_script_path: str):
+    """按模块名优先导入并缓存；对无 __init__.py 的子目录脚本回退按路径加载。"""
+    cached = _INPROCESS_MODULES.get(module_name)
+    if cached is not None:
+        return cached
+    try:
+        mod = importlib.import_module(module_name)
+        _INPROCESS_MODULES[module_name] = mod
+        return mod
+    except ImportError:
+        pass
+    try:
+        from app_paths import resolve_script_path
+        script_path = resolve_script_path(rel_script_path)
+    except Exception:
+        script_path = os.path.join(PROJECT_ROOT, rel_script_path)
+    if not os.path.isfile(script_path):
+        raise ImportError(f"未找到模块脚本: {script_path}")
+    spec = importlib.util.spec_from_file_location(module_name, script_path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"无法构造模块加载器: {script_path}")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = mod
+    spec.loader.exec_module(mod)
+    _INPROCESS_MODULES[module_name] = mod
+    return mod
+
+
+def _record_inprocess_error(label: str, exc: Exception) -> None:
+    global _LAST_CMD_ERROR_TAIL
+    msg = f"{type(exc).__name__}: {exc}"
+    _LAST_CMD_ERROR_TAIL = msg[:240]
+    print(f"失败: {label}（{msg}）")
+
+
+def _collect_market_inprocess(ticker: str, rebuild: bool = False) -> int:
+    """进程内直接调用 data_collector 更新或重建单只股票前复权行情。"""
+    global _DATA_COLLECTOR_TIMEOUT_READY, _LAST_CMD_ERROR_TAIL
+    _LAST_CMD_ERROR_TAIL = ''
+    action = f"重建 {ticker} 前复权历史" if rebuild else f"获取 {ticker} 行情数据"
+    try:
+        dc = _load_inprocess_module('data_collector', 'data_collector.py')
+        if not _DATA_COLLECTOR_TIMEOUT_READY:
+            dc.apply_collector_socket_timeout(25)
+            _DATA_COLLECTOR_TIMEOUT_READY = True
+        stock_dir = os.path.join(DATA_DIR, ticker)
+        os.makedirs(stock_dir, exist_ok=True)
+        qfq_file = os.path.join(stock_dir, f"{ticker}_qfq.csv")
+        stock_symbol = dc._build_stock_symbol(ticker)
+        end_date = datetime.now().strftime("%Y%m%d")
+        if rebuild:
+            return int(dc.rebuild_ticker(ticker, qfq_file, stock_symbol, end_date))
+        return int(dc.update_ticker_incremental(ticker, qfq_file, stock_symbol, end_date))
+    except Exception as exc:
+        _record_inprocess_error(action, exc)
+        return 2
+
+
+def _calculate_indicators_inprocess(ticker: str, data_dir: str) -> int:
+    """进程内直接调用日线指标计算模块，跳过子进程冷启动。"""
+    global _LAST_CMD_ERROR_TAIL
+    _LAST_CMD_ERROR_TAIL = ''
+    try:
+        calc = _load_inprocess_module(
+            '_floe_stock_daily_indicator_calculator',
+            os.path.join('daily', 'stock_daily_indicator_calculator.py'),
+        )
+        df = calc.read_local_data(ticker, data_dir)
+        if df is None or df.empty:
+            _LAST_CMD_ERROR_TAIL = '无法读取本地前复权数据'
+            print(f"失败: 计算 {ticker} 技术指标（无法读取数据）")
+            return 1
+        source_path = df.attrs['source_path']
+        source_sha = df.attrs['source_sha256']
+        df = calc.calculate_technical_indicators(df)
+        df = calc.calculate_ema(df)
+        df = calc.calculate_rps(df)
+        calc.save_results(
+            df,
+            ticker,
+            data_dir,
+            source_path=source_path,
+            expected_source_sha256=source_sha,
+        )
+        return 0
+    except Exception as exc:
+        _record_inprocess_error(f"计算 {ticker} 技术指标", exc)
+        return 1
+
+
+def _run_backtest_inprocess(ticker: str, strategy_name: str, data_dir: str) -> bool:
+    """进程内直接调用 TrendFollowingStrategy 执行无图回测。"""
+    global _LAST_CMD_ERROR_TAIL
+    _LAST_CMD_ERROR_TAIL = ''
+    old_artifacts_dir = backtest_artifacts.DATA_DIR
+    try:
+        bt = _load_inprocess_module('trend_following_backtest', 'trend_following_backtest.py')
+        backtest_artifacts.DATA_DIR = data_dir
+        strategy = bt.TrendFollowingStrategy(ticker, mode=strategy_name, data_dir=data_dir)
+        if not strategy.load_data():
+            _LAST_CMD_ERROR_TAIL = '指标来源无效或加载失败'
+            return False
+        bt.execute_backtest(strategy, plot=False)
+        return True
+    except Exception as exc:
+        _record_inprocess_error(f"趋势回测 {ticker}", exc)
+        return False
+    finally:
+        backtest_artifacts.DATA_DIR = old_artifacts_dir
+
+
 def indicator_asof(ticker):
     """取指标文件最后一根K线的日期，作为期望的行情截止日。"""
     path = os.path.join(DATA_DIR, ticker, f"{ticker}_indicators.csv")
@@ -259,21 +388,34 @@ def process_single_stock(ticker, skip_data_collection=False, skip_indicators=Fal
 
     # 1. 获取行情数据（如果未跳过）
     if not skip_data_collection:
-        collector = f'{py_runner} "{collector_script}"'
-        code = run_command_status(f'{collector} --ticker {ticker}', f"获取 {ticker} 行情数据")
-        if code == 3:
-            # 退出码 3 = 前复权基准变化（除权除息）。增量追加会造假跌，必须用统一基准重建。
-            # 重建会备份旧文件、校验行数/日期/OHLC 后原子替换，失败不会动原数据。
-            print(f"检测到 {ticker} 前复权基准变化（除权除息），自动重建完整历史")
-            rebuild_code = run_command_status(
-                f'{collector} --ticker {ticker} --rebuild', f"重建 {ticker} 前复权历史")
-            if rebuild_code != 0:
-                return ('failed',
-                        f'前复权基准变化，自动重建失败（退出码 {rebuild_code}，需人工执行 '
-                        f'data_collector.py --ticker {ticker} --rebuild）', None)
-        elif code != 0:
-            print(f"错误：获取 {ticker} 行情数据失败，跳过该股票（不用旧数据继续回测）")
-            return 'failed', f'行情取数失败（退出码 {code}）', None
+        if _use_inprocess_runner():
+            code = _collect_market_inprocess(ticker, rebuild=False)
+            if code == 3:
+                print(f"检测到 {ticker} 前复权基准变化（除权除息），自动重建完整历史")
+                rebuild_code = _collect_market_inprocess(ticker, rebuild=True)
+                if rebuild_code != 0:
+                    return ('failed',
+                            f'前复权基准变化，自动重建失败（退出码 {rebuild_code}，需人工执行 '
+                            f'data_collector.py --ticker {ticker} --rebuild）', None)
+            elif code != 0:
+                print(f"错误：获取 {ticker} 行情数据失败，跳过该股票（不用旧数据继续回测）")
+                return 'failed', f'行情取数失败（退出码 {code}）', None
+        else:
+            collector = f'{py_runner} "{collector_script}"'
+            code = run_command_status(f'{collector} --ticker {ticker}', f"获取 {ticker} 行情数据")
+            if code == 3:
+                # 退出码 3 = 前复权基准变化（除权除息）。增量追加会造假跌，必须用统一基准重建。
+                # 重建会备份旧文件、校验行数/日期/OHLC 后原子替换，失败不会动原数据。
+                print(f"检测到 {ticker} 前复权基准变化（除权除息），自动重建完整历史")
+                rebuild_code = run_command_status(
+                    f'{collector} --ticker {ticker} --rebuild', f"重建 {ticker} 前复权历史")
+                if rebuild_code != 0:
+                    return ('failed',
+                            f'前复权基准变化，自动重建失败（退出码 {rebuild_code}，需人工执行 '
+                            f'data_collector.py --ticker {ticker} --rebuild）', None)
+            elif code != 0:
+                print(f"错误：获取 {ticker} 行情数据失败，跳过该股票（不用旧数据继续回测）")
+                return 'failed', f'行情取数失败（退出码 {code}）', None
 
     # 复用必须验证源内容、指标内容及算法版本，日期相同远远不够。
     meta = None
@@ -295,11 +437,14 @@ def process_single_stock(ticker, skip_data_collection=False, skip_indicators=Fal
         except (ValueError, OSError):
             print('指标来源验证失败，重新计算')
     if meta is None:
-        cmd = (
-            f'{py_runner} "{indicator_script}"'
-            f' --ticker {ticker} --input-dir "{DATA_DIR}" --output-dir "{DATA_DIR}"'
-        )
-        indicator_code = run_command_status(cmd, f"计算 {ticker} 技术指标")
+        if _use_inprocess_runner():
+            indicator_code = _calculate_indicators_inprocess(ticker, DATA_DIR)
+        else:
+            cmd = (
+                f'{py_runner} "{indicator_script}"'
+                f' --ticker {ticker} --input-dir "{DATA_DIR}" --output-dir "{DATA_DIR}"'
+            )
+            indicator_code = run_command_status(cmd, f"计算 {ticker} 技术指标")
         if indicator_code != 0:
             detail = f"：{_LAST_CMD_ERROR_TAIL}" if _LAST_CMD_ERROR_TAIL else ""
             return 'failed', f'技术指标计算失败（退出码 {indicator_code}{detail}）', None
@@ -315,11 +460,14 @@ def process_single_stock(ticker, skip_data_collection=False, skip_indicators=Fal
 
     # 3. 趋势回测（统一引擎 simple 模式，参数与预设一致）
     # 批量筛选不需要图表：跳过绘图能显著缩短整批耗时
-    cmd = (
-        f'{py_runner} "{backtest_script}"'
-        f' --ticker {ticker} --mode {STRATEGY} --no-plot --data-dir "{DATA_DIR}"'
-    )
-    success = run_command(cmd, f"趋势回测 {ticker}")
+    if _use_inprocess_runner():
+        success = _run_backtest_inprocess(ticker, STRATEGY, DATA_DIR)
+    else:
+        cmd = (
+            f'{py_runner} "{backtest_script}"'
+            f' --ticker {ticker} --mode {STRATEGY} --no-plot --data-dir "{DATA_DIR}"'
+        )
+        success = run_command(cmd, f"趋势回测 {ticker}")
     if not success:
         print(f"错误：{ticker} 回测失败，跳过该股票")
         return 'failed', '趋势回测失败', expected_asof
@@ -434,6 +582,14 @@ def write_holdings(rows, output_path, status_path, status):
 
 def collect_market(ticker):
     """预检阶段先更新全部行情；网络/权限错误不是“尚未发布”，仍然失败。"""
+    if _use_inprocess_runner():
+        code = _collect_market_inprocess(ticker, rebuild=False)
+        if code == 3:
+            code = _collect_market_inprocess(ticker, rebuild=True)
+        if code:
+            extra_detail = f'（{_LAST_CMD_ERROR_TAIL}）' if _LAST_CMD_ERROR_TAIL else ''
+            raise RuntimeError(f'{ticker}: 行情取数失败（退出码 {code}）{extra_detail}，未冒充当日未齐')
+        return
     py_runner = _python_runner()
     try:
         from app_paths import resolve_script_path

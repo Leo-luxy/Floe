@@ -305,9 +305,30 @@ def _set_step_progress(task_id, value, label):
     task['progress_label'] = label or ''
 
 
-def run_command_with_output(task_id, cmd, cwd, description, timeout_seconds=1800):
+def _terminate_timed_out_process(process):
+    if _ap is not None and hasattr(_ap, 'terminate_process_tree'):
+        _ap.terminate_process_tree(process)
+    else:
+        try:
+            process.kill()
+        except Exception:
+            pass
+    try:
+        if process.stdout:
+            process.stdout.close()
+    except Exception:
+        pass
+
+
+def run_command_with_output(task_id, cmd, cwd, description, timeout_seconds=None, idle_timeout_seconds=None):
     messages = selection_tasks[task_id]['messages']
     messages.append(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {description}")
+
+    cmd_text = ' '.join(str(part) for part in cmd) if isinstance(cmd, (list, tuple)) else str(cmd or '')
+    if timeout_seconds is None:
+        timeout_seconds = 7200 if 'batch_backtest_filter.py' in cmd_text else 1800
+    if idle_timeout_seconds is None:
+        idle_timeout_seconds = 300
 
     try:
         env = _ap.subprocess_env() if _ap is not None else os.environ.copy()
@@ -359,29 +380,41 @@ def run_command_with_output(task_id, cmd, cwd, description, timeout_seconds=1800
         reader_thread = threading.Thread(target=_reader, name='sel-stream-reader', daemon=True)
         reader_thread.start()
 
-        deadline = time.monotonic() + float(timeout_seconds)
+        start_at = time.monotonic()
+        deadline = start_at + float(timeout_seconds)
+        last_output_at = start_at
         poll_fn = getattr(process, 'poll', None)
         while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                if _ap is not None and hasattr(_ap, 'terminate_process_tree'):
-                    _ap.terminate_process_tree(process)
-                try:
-                    if process.stdout:
-                        process.stdout.close()
-                except Exception:
-                    pass
+            now = time.monotonic()
+            remaining_total = deadline - now
+            if remaining_total <= 0:
+                _terminate_timed_out_process(process)
                 messages.append(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {description} 超时（超过 {int(timeout_seconds)} 秒），已终止进程")
                 return 124
 
+            remaining_idle = None
+            if idle_timeout_seconds is not None and float(idle_timeout_seconds) > 0:
+                remaining_idle = (last_output_at + float(idle_timeout_seconds)) - now
+                if remaining_idle <= 0:
+                    _terminate_timed_out_process(process)
+                    messages.append(
+                        f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {description} 连续超过 {int(idle_timeout_seconds)} 秒无输出（疑似卡死），已终止进程"
+                    )
+                    return 124
+
+            wait_slice = min(0.1, remaining_total)
+            if remaining_idle is not None:
+                wait_slice = min(wait_slice, remaining_idle)
+
             try:
-                line = out_queue.get(timeout=min(0.1, remaining))
+                line = out_queue.get(timeout=max(0.01, wait_slice))
             except queue.Empty:
                 exited = (poll_fn() is not None) if callable(poll_fn) else reader_done.is_set()
                 if exited and reader_done.is_set() and out_queue.empty():
                     break
                 continue
 
+            last_output_at = time.monotonic()
             clean_line = line.strip()
             if clean_line:
                 messages.append(clean_line)

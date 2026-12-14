@@ -6,7 +6,7 @@ APP_SLOGAN_ZH = "适合中国宝宝体质的 A 股选股软件"
 APP_SLOGAN_EN = "A-Share Screener Tailored for CN Investors"
 APP_DISPLAY_ZH = f"{APP_NAME} · {APP_SLOGAN_ZH}"
 APP_DISPLAY_EN = f"{APP_NAME} · {APP_SLOGAN_EN}"
-APP_VERSION = "2.4.0"
+APP_VERSION = "2.4.1"
 AUTHOR_EMAIL = "luleo856@gmail.com"
 
 GITHUB_REPO = "Leo-luxy/Floe"
@@ -19,12 +19,12 @@ HOMEBREW_TAP = "Leo-luxy/tap"
 HOMEBREW_CASK = "floe"
 NPM_PACKAGE = "@leo-luxy/floe"
 
-RELEASE_CHANGELOG_ZH = """### Floe v2.4.0 更新内容
-- **跨平台应用内自动更新与渠道识别（`updater.py`, `api/settings.py`, `templates/index.html`）**：支持 macOS `.app`、Windows `.zip`、Linux `.AppImage`、npm CLI、Homebrew Cask 与源码态自动识别；采用官方源或双独立镜像 SHA256 交叉校验、CPU 架构二进制头核验（含 Rosetta 2 自动纠偏为原生 `arm64`）、按 `job_id` 隔离下载取消及独立守护脚本平滑重启，支持「忽略此版本」与国内镜像加速。
-- **全链路安全、并发与子进程超时加固（`app_paths.py`, `api/*`, `data_collector.py`, `templates/index.html`）**：以 AST 字面量安全解析替代 `exec()` / `eval()`，结合线程锁、原子写入及损坏配置 `.corrupt.*.bak` 自动备份；单步脚本执行启用白名单无 shell 调用并补齐子进程树超时回收；前端新增离线 `DOMParser` HTML 净化器（`sanitizeHtml` / `safeMd`）消除 Markdown 渲染 XSS 隐患，同步优化 `i18n` 增量 DOM 监听性能。
-- **核心架构精简与隐藏缺陷修复（`llm_client.py`, `Process/base_analyzer.py`, `collector_utils.py`, `utils.py`, `check_data_updates.py`）**：完整分析流水线改由 `check_data_updates.py --mode all --ensure-companions` 门禁消除 13 步重复采集；统一收敛 16 处 LLM 调用、结构化分析器基类与增量 CSV 工具；修复无 TA-Lib 纯 Python 路径 ADX 计算崩溃、Tushare 连接池单例复用、AI 模式切换 `fallback_models` 恢复、15m 行情断网缓存回退及多处空表/零分母边界异常；回归测试扩充至 398 项。"""
+RELEASE_CHANGELOG_ZH = """### Floe v2.4.1 更新内容
+- **批量回测筛选进程内直调提速（`stocks_filter/batch_backtest_filter.py`）**：将逐股行情采集、指标计算与趋势回测由每只串行拉起 3 个独立子进程改为默认进程内直调复用模块、连接池与 `data_hub` 熔断器状态（同时完整保留单测 mock 回退兼容），消除近千次冷启动开销，大幅缩短全市场选股耗时。
+- **数据源分级节流与 V8 解码上下文复用（`data_collector.py`）**：复用带锁保护的 `MiniRacer` V8 解密上下文（失败自动重建重试一次），补齐新浪历史与股本接口 `timeout=20` 防挂死；`_sleep_between_fetches()` 改为按实际命中数据源分级节流（新浪 `0.8–1.5s`，东财/腾讯/Tushare `0.15–0.35s`）。
+- **选股区分「无输出卡死」与「长批处理总超时」（`api/stock_selection.py`）**：`run_command_with_output` 新增 `idle_timeout_seconds`（默认连续 300 秒无任何输出判定疑似卡死并终止进程树返回 `124`），而持续有进度输出的 `batch_backtest_filter.py` 默认总超时放宽至 `7200` 秒（2 小时），避免大批量正常跑批在收尾前被误杀；新增 3 项回归验证。"""
 
-RELEASE_CHANGELOG_EN = """### Floe v2.4.0 Release Highlights
-- **Cross-Platform In-App Auto-Updater (`updater.py`, `api/settings.py`, `templates/index.html`)**: Automatically detects macOS `.app`, Windows `.zip`, Linux `.AppImage`, npm CLI, Homebrew Cask, and source installs; verifies releases via official or dual-mirror cross-checked SHA256 digests and native executable binary headers (with Rosetta 2 auto-correction to `arm64`), isolates per-`job_id` cancellation, restarts cleanly via an external helper script, and supports skipping versions and mirror acceleration.
-- **End-to-End Security, Concurrency & Subprocess Hardening (`app_paths.py`, `api/*`, `data_collector.py`, `templates/index.html`)**: Replaces `exec()` / `eval()` with AST literal parsing (`parse_python_literal_assignment`) backed by thread locks, atomic writes, and `.corrupt.*.bak` backups; enforces an allowlisted shell-free runner for single-step tools and process-tree timeout cleanup; adds an offline `DOMParser` HTML sanitizer (`sanitizeHtml` / `safeMd`) against Markdown XSS plus incremental `i18n` mutation observation.
-- **Architecture Consolidation & Edge-Case Fixes (`llm_client.py`, `Process/base_analyzer.py`, `collector_utils.py`, `utils.py`, `check_data_updates.py`)**: Deduplicates full-analysis collection behind `check_data_updates.py --mode all --ensure-companions`; centralizes 16 LLM call sites, 4 `Process/` analyzer bases, and atomic CSV dedup helpers; fixes pure-Python ADX calculation, Tushare pool reuse, `fallback_models` restoration, 15m offline fallback, exchange margin error propagation, and zero-division guards; expands the test suite to 398 tests."""
+RELEASE_CHANGELOG_EN = """### Floe v2.4.1 Release Highlights
+- **In-Process Batch Screening Execution (`stocks_filter/batch_backtest_filter.py`)**: Executes per-stock market updates, indicator calculation, and trend backtesting directly in-process by default—reusing loaded modules, HTTP pools, and `data_hub` circuit-breaker states while preserving mock-based subprocess fallbacks—eliminating hundreds of cold starts during large screening batches.
+- **Source-Aware Rate Limiting & V8 Decoder Reuse (`data_collector.py`)**: Reuses a thread-safe `MiniRacer` V8 context (with one automatic reset-and-retry on failure), adds missing `timeout=20` guards to Sina history/share requests, and adjusts `_sleep_between_fetches()` dynamically by active source (`0.8–1.5s` for Sina vs `0.15–0.35s` for EastMoney/Tencent/Tushare).
+- **Idle-Hang vs. Long-Batch Timeout Separation (`api/stock_selection.py`)**: Adds `idle_timeout_seconds` (default `300s` with zero output treated as a stalled subprocess and terminated with exit code `124`), while raising the total wall-clock timeout for actively progressing `batch_backtest_filter.py` runs to `7200s` (2 hours); adds 3 regression tests."""

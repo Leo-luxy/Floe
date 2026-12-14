@@ -14,6 +14,7 @@ import re
 import random
 import shutil
 import sys
+import threading
 import time
 from datetime import datetime
 import pandas as pd
@@ -51,12 +52,36 @@ def _safe_parse_js_literal(raw_text: str):
         return ast.literal_eval(payload)
 
 
+_SINA_KLC_LOCK = threading.Lock()
+_SINA_KLC_CTX = None
+_LAST_FETCH_SOURCE = "sina"
+
+
 def _decode_sina_klc_payload(encoded_payload: str):
-    """调用现代 mini-racer 解密新浪 KLC 历史压缩串（延迟导入，防止顶层缺少动态库时直接退出码 1 崩溃）。"""
+    """调用现代 mini-racer 解密新浪 KLC 历史压缩串（延迟导入并复用上下文，避免反复初始化 V8）。"""
+    global _SINA_KLC_CTX
     import py_mini_racer
-    js_code = py_mini_racer.MiniRacer()
-    js_code.eval(hk_js_decode)
-    return js_code.call("d", encoded_payload)
+
+    with _SINA_KLC_LOCK:
+        for attempt in range(2):
+            try:
+                if _SINA_KLC_CTX is None:
+                    ctx = py_mini_racer.MiniRacer()
+                    ctx.eval(hk_js_decode)
+                    _SINA_KLC_CTX = ctx
+                return _SINA_KLC_CTX.call("d", encoded_payload)
+            except Exception:
+                old_ctx = _SINA_KLC_CTX
+                _SINA_KLC_CTX = None
+                if old_ctx is not None:
+                    try:
+                        close_fn = getattr(old_ctx, "close", None)
+                        if callable(close_fn):
+                            close_fn()
+                    except Exception:
+                        pass
+                if attempt == 1:
+                    raise
 
 
 def _fetch_qfq_fallback_no_v8(symbol: str, start_date: str, end_date: str) -> pd.DataFrame:
@@ -125,7 +150,7 @@ def stock_zh_a_daily(
     if adjust in ("hfq-factor", "qfq-factor"):
         return _fq_factor(adjust.split("-")[0])
 
-    r = requests.get(zh_sina_a_stock_hist_url.format(symbol))
+    r = requests.get(zh_sina_a_stock_hist_url.format(symbol), timeout=20)
     dict_list = _decode_sina_klc_payload(
         r.text.split("=")[1].split(";")[0].replace('"', "")
     )  # 执行js解密代码
@@ -143,7 +168,7 @@ def stock_zh_a_daily(
         pass
     data_df = data_df.astype("float")
     data_df = drop_suspended_zero_bars(data_df)
-    r = requests.get(zh_sina_a_stock_amount_url.format(symbol, symbol))
+    r = requests.get(zh_sina_a_stock_amount_url.format(symbol, symbol), timeout=20)
     amount_data_json = demjson.decode(r.text[r.text.find("[") : r.text.rfind("]") + 1])
     amount_data_df = pd.DataFrame(amount_data_json)
     amount_data_df.columns = ["date", "outstanding_share"]
@@ -507,6 +532,7 @@ def _fetch_qfq_history(stock_symbol, start_date, end_date):
     def _log_switch(src_name, nxt_name, exc):
         print(f"提示：前复权主源 {src_name} 暂不可用（{exc}），自动切换备用数据源 {nxt_name} 抓取 {stock_symbol}")
 
+    global _LAST_FETCH_SOURCE
     df = data_hub.fetch(
         "stock_qfq_daily",
         symbol=stock_symbol,
@@ -514,12 +540,19 @@ def _fetch_qfq_history(stock_symbol, start_date, end_date):
         end_date=end_date,
         on_fallback=_log_switch,
     )
+    if df is not None and hasattr(df, "attrs"):
+        used_source = df.attrs.get("data_hub_source")
+        if used_source:
+            _LAST_FETCH_SOURCE = str(used_source)
     return drop_suspended_zero_bars(df) if df is not None else df
 
 
 def _sleep_between_fetches():
-    """随机间隔，避免被新浪封 IP"""
-    time.sleep(random.uniform(2, 4))
+    """按实际命中的数据源分级节流：新浪适度限速防封 IP，东财/腾讯/Tushare 仅做短间隔。"""
+    if _LAST_FETCH_SOURCE == "sina":
+        time.sleep(random.uniform(0.8, 1.5))
+    else:
+        time.sleep(random.uniform(0.15, 0.35))
 
 
 def write_qfq_frame(df, path, header=True, mode="w"):
