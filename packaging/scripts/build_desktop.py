@@ -38,6 +38,25 @@ def detect_arch_tag() -> str:
     return 'x64'
 
 
+WINDOWS_EXE_CONFIG_XML = (
+    '<?xml version="1.0" encoding="utf-8"?>\n'
+    '<configuration>\n'
+    '  <runtime>\n'
+    '    <loadFromRemoteSources enabled="true" />\n'
+    '  </runtime>\n'
+    '</configuration>\n'
+)
+
+
+def write_windows_exe_config(win_dir: str) -> str:
+    """在 Floe.exe 同级生成 .exe.config，允许 .NET Framework 加载下载解压目录中的 pythonnet 程序集。"""
+    os.makedirs(win_dir, exist_ok=True)
+    cfg_path = os.path.join(win_dir, 'Floe.exe.config')
+    with open(cfg_path, 'w', encoding='utf-8', newline='\n') as fh:
+        fh.write(WINDOWS_EXE_CONFIG_XML)
+    return cfg_path
+
+
 def build():
     ver = version.APP_VERSION
     arch = detect_arch_tag()
@@ -90,6 +109,10 @@ def build():
 
     elif os.name == 'nt':
         win_dir = os.path.join(dist_root, 'Floe')
+        write_windows_exe_config(win_dir)
+        py_runtime_dll = os.path.join(win_dir, '_internal', 'pythonnet', 'runtime', 'Python.Runtime.dll')
+        if not os.path.isfile(py_runtime_dll):
+            raise RuntimeError(f'Expected pythonnet runtime DLL not found: {py_runtime_dll}')
         zip_name = f'Floe-v{ver}-windows-{arch}.zip'
         zip_path = os.path.join(release_dir, zip_name)
         print('[2/3] Archiving Windows portable package...')

@@ -72,6 +72,22 @@ jobs:
         run: |
           python packaging/scripts/build_desktop.py
 
+      - name: Verify Windows bundle runtime assets
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $exe = "dist\Floe\Floe.exe"
+          $cfg = "dist\Floe\Floe.exe.config"
+          $dll = "dist\Floe\_internal\pythonnet\runtime\Python.Runtime.dll"
+          foreach ($p in @($exe, $cfg, $dll)) {
+            if (-not (Test-Path $p)) { throw "Missing required Windows bundle file: $p" }
+          }
+          if (-not ((Get-Content $cfg -Raw) -match 'loadFromRemoteSources')) {
+            throw "Floe.exe.config missing loadFromRemoteSources"
+          }
+          & $exe --version
+          & $exe --doctor
+
       - name: Build Linux AppImage (x86_64)
         if: runner.os == 'Linux'
         run: |

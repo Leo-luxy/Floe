@@ -7,7 +7,7 @@ PyInstaller 跨平台打包规范 (macOS .app / Windows .exe / Linux binary)
 import glob
 import os
 import sys
-from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules
+from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_dynamic_libs, collect_submodules
 
 SPEC_DIR = os.path.dirname(os.path.abspath(SPEC))
 PROJECT_ROOT = os.path.abspath(os.path.join(SPEC_DIR, '..', '..'))
@@ -110,6 +110,24 @@ try:
     hiddenimports += collect_submodules('data_hub')
 except Exception:
     pass
+
+# Windows 桌面端显式全量收集 pythonnet / clr_loader / webview 运行时与动态库
+if os.name == 'nt':
+    for _win_pkg in ('pythonnet', 'clr_loader', 'webview'):
+        try:
+            _p_datas, _p_bins, _p_hidden = collect_all(_win_pkg)
+            datas += _p_datas
+            binaries += _p_bins
+            hiddenimports += _p_hidden
+        except Exception:
+            pass
+    hiddenimports += [
+        'clr',
+        'pythonnet',
+        'clr_loader',
+        'webview.platforms.winforms',
+        'webview.platforms.edgechromium',
+    ]
 
 icon_mac = os.path.join(PROJECT_ROOT, 'packaging', 'icons', 'floe.icns')
 icon_win = os.path.join(PROJECT_ROOT, 'packaging', 'icons', 'floe.ico')

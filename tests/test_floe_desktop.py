@@ -937,6 +937,96 @@ class FloeDesktopAndSettingsTest(unittest.TestCase):
         self.assertIn('交易日：20261120', joined)
         self.assertNotIn('\ufffd', joined)
 
+    def test_unblock_windows_bundle_dlls_removes_zone_identifier(self):
+        """回归测试：Windows 启动前自动清理 pythonnet/clr_loader/webview DLL 的 Zone.Identifier 标记。"""
+        import floe_app
+
+        with tempfile.TemporaryDirectory() as tmp:
+            rt_dir = os.path.join(tmp, '_internal', 'pythonnet', 'runtime')
+            os.makedirs(rt_dir, exist_ok=True)
+            dll_path = os.path.join(rt_dir, 'Python.Runtime.dll')
+            ads_path = f'{dll_path}:Zone.Identifier'
+            with open(dll_path, 'wb') as f:
+                f.write(b'MZ-dummy')
+            with open(ads_path, 'w', encoding='utf-8') as f:
+                f.write('[ZoneTransfer]\nZoneId=3\n')
+
+            with mock.patch.object(floe_app.os, 'name', 'posix'):
+                self.assertEqual(floe_app._unblock_windows_bundle_dlls(tmp), 0)
+                self.assertTrue(os.path.exists(ads_path))
+
+            with mock.patch.object(floe_app.os, 'name', 'nt'):
+                count = floe_app._unblock_windows_bundle_dlls(tmp)
+                self.assertGreaterEqual(count, 1)
+                self.assertFalse(os.path.exists(ads_path))
+                self.assertTrue(os.path.isfile(dll_path))
+
+    def test_desktop_webview_start_failure_falls_back_to_browser(self):
+        """回归测试：pywebview start() 抛出 pythonnet/CLR 异常时自动降级浏览器模式，不闪退也不重复绑端口。"""
+        import types
+        import floe_app
+        import updater
+        import web_ui
+
+        fake_webview = types.ModuleType('webview')
+        fake_webview.create_window = lambda **kwargs: object()
+
+        def _failing_start(**kwargs):
+            raise RuntimeError('Failed to resolve Python.Runtime.Loader.Initialize from Python.Runtime.dll')
+
+        fake_webview.start = _failing_start
+
+        clean_env = {k: v for k, v in os.environ.items() if k not in ('FLOE_SUBPROCESS', 'FLOE_WEB_ONLY')}
+        orig_cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as tmp:
+            clean_env['FLOE_USER_DATA_DIR'] = tmp
+            try:
+                with mock.patch.dict(os.environ, clean_env, clear=True), \
+                     mock.patch.dict(sys.modules, {'webview': fake_webview}), \
+                     mock.patch.object(sys, 'argv', ['floe_app.py']), \
+                     mock.patch.object(web_ui, 'get_run_config', return_value=('127.0.0.1', 3999, False)), \
+                     mock.patch.object(web_ui, 'pick_available_port', return_value=3999), \
+                     mock.patch.object(web_ui.app, 'run') as mock_app_run, \
+                     mock.patch.object(floe_app, '_wait_server_ready', return_value=True), \
+                     mock.patch.object(floe_app, '_unblock_windows_bundle_dlls', return_value=0), \
+                     mock.patch.object(floe_app, '_install_cross_platform_tray') as mock_tray, \
+                     mock.patch.object(floe_app.webbrowser, 'open') as mock_open, \
+                     mock.patch.object(updater, 'register_runtime_context') as mock_reg:
+                    rc = floe_app.main()
+            finally:
+                os.chdir(orig_cwd)
+
+            self.assertEqual(rc, 0)
+            mock_open.assert_called_once()
+            self.assertIn('3999', mock_open.call_args[0][0])
+            self.assertEqual(mock_app_run.call_count, 1)
+            mock_tray.assert_called_once()
+            self.assertEqual(mock_reg.call_args_list[-1].kwargs.get('mode'), 'web')
+
+    def test_windows_build_config_and_spec_collects_pythonnet(self):
+        """回归测试：Windows 构建生成合法 Floe.exe.config 开启 loadFromRemoteSources，且 spec 显式收集 pythonnet。"""
+        import importlib.util
+        import xml.etree.ElementTree as ET
+
+        script_path = PROJECT_ROOT / 'packaging' / 'scripts' / 'build_desktop.py'
+        spec = importlib.util.spec_from_file_location('floe_build_desktop', str(script_path))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = mod.write_windows_exe_config(tmp)
+            self.assertTrue(os.path.isfile(cfg_path))
+            self.assertEqual(os.path.basename(cfg_path), 'Floe.exe.config')
+            tree = ET.parse(cfg_path)
+            node = tree.getroot().find('./runtime/loadFromRemoteSources')
+            self.assertIsNotNone(node)
+            self.assertEqual(node.attrib.get('enabled'), 'true')
+
+        spec_text = (PROJECT_ROOT / 'packaging' / 'pyinstaller' / 'floe.spec').read_text(encoding='utf-8')
+        self.assertIn('collect_all', spec_text)
+        for pkg in ("'pythonnet'", "'clr_loader'", "'webview'"):
+            self.assertIn(pkg, spec_text)
+
 
 if __name__ == '__main__':
     unittest.main()

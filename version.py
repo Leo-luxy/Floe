@@ -6,7 +6,7 @@ APP_SLOGAN_ZH = "适合中国宝宝体质的 A 股选股软件"
 APP_SLOGAN_EN = "A-Share Screener Tailored for CN Investors"
 APP_DISPLAY_ZH = f"{APP_NAME} · {APP_SLOGAN_ZH}"
 APP_DISPLAY_EN = f"{APP_NAME} · {APP_SLOGAN_EN}"
-APP_VERSION = "2.4.1"
+APP_VERSION = "2.4.2"
 AUTHOR_EMAIL = "luleo856@gmail.com"
 
 GITHUB_REPO = "Leo-luxy/Floe"
@@ -19,12 +19,12 @@ HOMEBREW_TAP = "Leo-luxy/tap"
 HOMEBREW_CASK = "floe"
 NPM_PACKAGE = "@leo-luxy/floe"
 
-RELEASE_CHANGELOG_ZH = """### Floe v2.4.1 更新内容
-- **批量回测筛选进程内直调提速（`stocks_filter/batch_backtest_filter.py`）**：将逐股行情采集、指标计算与趋势回测由每只串行拉起 3 个独立子进程改为默认进程内直调复用模块、连接池与 `data_hub` 熔断器状态（同时完整保留单测 mock 回退兼容），消除近千次冷启动开销，大幅缩短全市场选股耗时。
-- **数据源分级节流与 V8 解码上下文复用（`data_collector.py`）**：复用带锁保护的 `MiniRacer` V8 解密上下文（失败自动重建重试一次），补齐新浪历史与股本接口 `timeout=20` 防挂死；`_sleep_between_fetches()` 改为按实际命中数据源分级节流（新浪 `0.8–1.5s`，东财/腾讯/Tushare `0.15–0.35s`）。
-- **选股区分「无输出卡死」与「长批处理总超时」（`api/stock_selection.py`）**：`run_command_with_output` 新增 `idle_timeout_seconds`（默认连续 300 秒无任何输出判定疑似卡死并终止进程树返回 `124`），而持续有进度输出的 `batch_backtest_filter.py` 默认总超时放宽至 `7200` 秒（2 小时），避免大批量正常跑批在收尾前被误杀；新增 3 项回归验证。"""
+RELEASE_CHANGELOG_ZH = """### Floe v2.4.2 更新内容
+- **修复 Windows 桌面端 `pythonnet` / `clr_loader` 加载拦截（`packaging/scripts/build_desktop.py`, `floe_app.py`）**：Windows 构建在 `Floe.exe` 同级自动生成开启 `<loadFromRemoteSources enabled="true" />` 的 `Floe.exe.config`；启动桌面窗口前自动清理 `pythonnet` / `clr_loader` / `webview` 等目录下 DLL/PYD/EXE 的 `:Zone.Identifier` 互联网下载标记。
+- **补齐 PyInstaller 显式依赖收集与 CI 构建校验（`packaging/pyinstaller/floe.spec`, `.github/workflows/release-floe.yml`）**：Windows 打包显式 `collect_all` 收集 `pythonnet`、`clr_loader` 与 `webview` 运行时及动态库；CI 与本地 Windows 构建强制校验 `Floe.exe.config` 与 `Python.Runtime.dll` 存在，杜绝产出残缺包。
+- **桌面窗口引擎启动失败自动降级浏览器模式（`floe_app.py`）**：将 `webview.create_window()` 与 `webview.start()` 纳入异常兜底，遇到 `.NET`/WebView2 初始化失败时不再弹窗闪退，而是平滑切换为系统浏览器模式并保留系统托盘入口与后台服务；新增 3 项回归测试。"""
 
-RELEASE_CHANGELOG_EN = """### Floe v2.4.1 Release Highlights
-- **In-Process Batch Screening Execution (`stocks_filter/batch_backtest_filter.py`)**: Executes per-stock market updates, indicator calculation, and trend backtesting directly in-process by default—reusing loaded modules, HTTP pools, and `data_hub` circuit-breaker states while preserving mock-based subprocess fallbacks—eliminating hundreds of cold starts during large screening batches.
-- **Source-Aware Rate Limiting & V8 Decoder Reuse (`data_collector.py`)**: Reuses a thread-safe `MiniRacer` V8 context (with one automatic reset-and-retry on failure), adds missing `timeout=20` guards to Sina history/share requests, and adjusts `_sleep_between_fetches()` dynamically by active source (`0.8–1.5s` for Sina vs `0.15–0.35s` for EastMoney/Tencent/Tushare).
-- **Idle-Hang vs. Long-Batch Timeout Separation (`api/stock_selection.py`)**: Adds `idle_timeout_seconds` (default `300s` with zero output treated as a stalled subprocess and terminated with exit code `124`), while raising the total wall-clock timeout for actively progressing `batch_backtest_filter.py` runs to `7200s` (2 hours); adds 3 regression tests."""
+RELEASE_CHANGELOG_EN = """### Floe v2.4.2 Release Highlights
+- **Fix Windows `pythonnet` / `clr_loader` Assembly Blocking (`packaging/scripts/build_desktop.py`, `floe_app.py`)**: Generates `Floe.exe.config` with `<loadFromRemoteSources enabled="true" />` next to `Floe.exe` and clears `:Zone.Identifier` Mark-of-the-Web streams on `pythonnet`, `clr_loader`, and `webview` binaries before launching the desktop window.
+- **Explicit PyInstaller Collection & CI Verification (`packaging/pyinstaller/floe.spec`, `.github/workflows/release-floe.yml`)**: Explicitly runs `collect_all` for `pythonnet`, `clr_loader`, and `webview` on Windows builds and verifies `Floe.exe.config` plus `Python.Runtime.dll` before publishing.
+- **Graceful Browser Fallback on Desktop Engine Failure (`floe_app.py`)**: Wraps `webview.create_window()` and `webview.start()` so `.NET`/WebView2 initialization failures automatically fall back to system browser mode without crashing or rebinding the local server port; adds 3 regression tests."""

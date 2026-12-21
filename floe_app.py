@@ -342,6 +342,8 @@ def _install_cross_platform_tray(window_obj, server_url: str, bridge: FloeDeskto
                 if window_obj is not None:
                     window_obj.show()
                     window_obj.restore()
+                else:
+                    webbrowser.open(server_url)
             except Exception:
                 pass
 
@@ -385,6 +387,96 @@ def _install_cross_platform_tray(window_obj, server_url: str, bridge: FloeDeskto
         _STATUS_BAR_REFS['tray'] = tray
     except Exception:
         pass
+
+
+def _unblock_windows_bundle_dlls(bundle_dir: str = None) -> int:
+    """在 Windows 下清除下载解压目录中 pythonnet/clr_loader/webview 等 DLL 的 Zone.Identifier 标记。"""
+    if os.name != 'nt':
+        return 0
+    import app_paths
+
+    roots = []
+    if bundle_dir:
+        roots.append(os.path.abspath(bundle_dir))
+    else:
+        roots.append(os.path.abspath(app_paths.get_bundle_dir()))
+        if app_paths.is_frozen() and sys.executable:
+            roots.append(os.path.dirname(os.path.abspath(sys.executable)))
+
+    seen_roots = []
+    for root in roots:
+        if root and root not in seen_roots:
+            seen_roots.append(root)
+
+    target_exts = ('.dll', '.pyd', '.exe')
+    target_subdirs = (
+        'pythonnet',
+        'clr_loader',
+        'webview',
+        os.path.join('_internal', 'pythonnet'),
+        os.path.join('_internal', 'clr_loader'),
+        os.path.join('_internal', 'webview'),
+    )
+    visited_files = set()
+    unblocked = 0
+
+    def _try_unblock(fpath: str) -> None:
+        nonlocal unblocked
+        norm = os.path.normcase(os.path.abspath(fpath))
+        if norm in visited_files or not norm.endswith(target_exts):
+            return
+        visited_files.add(norm)
+        try:
+            os.remove(f'{fpath}:Zone.Identifier')
+            unblocked += 1
+        except (FileNotFoundError, PermissionError, OSError):
+            pass
+
+    for root in seen_roots:
+        if not os.path.isdir(root):
+            continue
+        try:
+            for entry in os.scandir(root):
+                if entry.is_file():
+                    _try_unblock(entry.path)
+        except OSError:
+            pass
+        for rel_sub in target_subdirs:
+            sub_dir = os.path.join(root, rel_sub)
+            if not os.path.isdir(sub_dir):
+                continue
+            for cur_root, _, files in os.walk(sub_dir):
+                for fn in files:
+                    _try_unblock(os.path.join(cur_root, fn))
+
+    return unblocked
+
+
+def _run_browser_fallback(url: str, port: int, dev_flag: bool, args: list, server_thread, bridge: FloeDesktopBridge) -> int:
+    """桌面原生窗口引擎不可用或初始化失败时，平滑降级为系统浏览器模式运行。"""
+    import updater
+    import version
+
+    updater.register_runtime_context(
+        mode='web',
+        port=port,
+        dev_flag=dev_flag,
+        window_getter=None,
+        tray_getter=lambda: _STATUS_BAR_REFS.get('tray'),
+    )
+    _install_cross_platform_tray(None, url, bridge)
+    print(f'🐧 {version.APP_NAME} v{version.APP_VERSION} 已切换为浏览器模式运行：{url}')
+    if '--no-browser' not in args:
+        try:
+            webbrowser.open(url)
+        except Exception:
+            pass
+    try:
+        while server_thread.is_alive():
+            server_thread.join(timeout=1.0)
+    except KeyboardInterrupt:
+        pass
+    return 0
 
 
 def _run_doctor() -> int:
@@ -494,49 +586,55 @@ def main():
     server_thread.start()
     _wait_server_ready('127.0.0.1', port, timeout=12.0)
 
+    _unblock_windows_bundle_dlls()
+
     win_title = (version.APP_DISPLAY_EN if us.get_ui_language() == 'en-US' else version.APP_DISPLAY_ZH)
     bridge = FloeDesktopBridge()
-    win = webview_mod.create_window(
-        title=win_title,
-        url=url,
-        js_api=bridge,
-        width=1420,
-        height=900,
-        min_size=(1024, 680),
-        text_select=True,
-    )
-    updater.register_runtime_context(
-        mode='desktop',
-        port=port,
-        dev_flag=dev_flag,
-        window_getter=lambda: win,
-        tray_getter=lambda: _STATUS_BAR_REFS.get('tray'),
-    )
+    try:
+        win = webview_mod.create_window(
+            title=win_title,
+            url=url,
+            js_api=bridge,
+            width=1420,
+            height=900,
+            min_size=(1024, 680),
+            text_select=True,
+        )
+        updater.register_runtime_context(
+            mode='desktop',
+            port=port,
+            dev_flag=dev_flag,
+            window_getter=lambda: win,
+            tray_getter=lambda: _STATUS_BAR_REFS.get('tray'),
+        )
 
-    def _on_gui_ready():
-        saved_ui = (us.load_user_settings().get('ui') or {})
-        init_icon = 'bear' if saved_ui.get('icon_variant') == 'bear' else 'bull'
-        bridge.set_app_icon(init_icon)
-        _install_macos_menubar(win, url, bridge)
-        _install_cross_platform_tray(win, url, bridge)
+        def _on_gui_ready():
+            saved_ui = (us.load_user_settings().get('ui') or {})
+            init_icon = 'bear' if saved_ui.get('icon_variant') == 'bear' else 'bull'
+            bridge.set_app_icon(init_icon)
+            _install_macos_menubar(win, url, bridge)
+            _install_cross_platform_tray(win, url, bridge)
 
-    icon_png = os.path.join(app_paths.get_bundle_dir(), 'static', 'icons', 'floe_icon.png')
-    start_kwargs = {'func': _on_gui_ready}
-    if sys.platform.startswith('linux') and os.path.isfile(icon_png):
-        start_kwargs['icon'] = icon_png
-    if app_paths.is_packaged_mode():
-        try:
-            import inspect
-            wv_params = inspect.signature(webview_mod.start).parameters
-            if 'storage_path' in wv_params and 'private_mode' in wv_params:
-                wv_storage = os.path.join(user_dir, '.cache', 'webview_storage')
-                os.makedirs(wv_storage, exist_ok=True)
-                start_kwargs['storage_path'] = wv_storage
-                start_kwargs['private_mode'] = False
-        except Exception:
-            pass
-    webview_mod.start(**start_kwargs)
-    return 0
+        icon_png = os.path.join(app_paths.get_bundle_dir(), 'static', 'icons', 'floe_icon.png')
+        start_kwargs = {'func': _on_gui_ready}
+        if sys.platform.startswith('linux') and os.path.isfile(icon_png):
+            start_kwargs['icon'] = icon_png
+        if app_paths.is_packaged_mode():
+            try:
+                import inspect
+                wv_params = inspect.signature(webview_mod.start).parameters
+                if 'storage_path' in wv_params and 'private_mode' in wv_params:
+                    wv_storage = os.path.join(user_dir, '.cache', 'webview_storage')
+                    os.makedirs(wv_storage, exist_ok=True)
+                    start_kwargs['storage_path'] = wv_storage
+                    start_kwargs['private_mode'] = False
+            except Exception:
+                pass
+        webview_mod.start(**start_kwargs)
+        return 0
+    except Exception as exc:
+        print(f'⚠️  桌面窗口引擎启动失败 ({exc})，已自动降级为浏览器模式：{url}')
+        return _run_browser_fallback(url, port, dev_flag, args, server_thread, bridge)
 
 
 if __name__ == '__main__':

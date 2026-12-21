@@ -1,3 +1,33 @@
+# v2.4.2 — 修复 Windows 桌面端 pythonnet 加载失败 · 内置 .NET 远程源许可与浏览器自动降级
+
+> 🛠️ 核心主题：**彻底修复 Windows 裸 `.zip` 下载解压版启动时因 `pythonnet` / `clr_loader` 加载 `Python.Runtime.dll` 报错闪退的问题，补齐 `.exe.config` 远程源许可、`:Zone.Identifier` 自动解锁、PyInstaller 显式收集校验与桌面窗口失败平滑降级浏览器模式**。
+
+---
+
+## 🐛 修复
+
+- **修复 Windows 桌面端 `pythonnet` / `clr_loader` 加载拦截（`packaging/scripts/build_desktop.py`, `floe_app.py`）**：
+  - Windows 构建时自动在 `Floe.exe` 同级生成 `Floe.exe.config` 并启用 `<loadFromRemoteSources enabled="true" />`，解除 `.NET Framework` 对浏览器下载解压目录中未签名 DLL 的加载拦截。
+  - 新增 `_unblock_windows_bundle_dlls()`，在 Windows 启动桌面窗口前自动清除根目录及 `pythonnet` / `clr_loader` / `webview`（含 `_internal/`）下 `.dll` / `.pyd` / `.exe` 的 `:Zone.Identifier` 备用数据流（Mark of the Web）。
+- **桌面窗口引擎启动失败自动降级为浏览器模式（`floe_app.py`）**：
+  - 将 `webview.create_window()` 与 `webview.start()` 整体纳入异常兜底；当 `.NET` / WebView2 等桌面组件初始化抛出异常时不再弹窗闪退，而是复用已启动的本地 Flask 服务自动打开系统浏览器，并保留系统托盘菜单入口（点击显示主窗口在降级模式下改为打开浏览器页面）。
+
+---
+
+## 📦 打包与 CI 强化
+
+- **PyInstaller 显式依赖收集与构建门禁（`packaging/pyinstaller/floe.spec`, `packaging/scripts/build_desktop.py`, `.github/workflows/release-floe.yml`）**：
+  - Windows 打包分支显式执行 `collect_all` 收集 `pythonnet`、`clr_loader` 与 `webview` 全部数据文件、动态库与子模块（含 `webview.platforms.winforms` / `edgechromium`）。
+  - Windows 本地打包与 GitHub Actions 构建新增硬校验：确认 `Floe.exe.config`（含 `loadFromRemoteSources`）与 `_internal/pythonnet/runtime/Python.Runtime.dll` 存在并冒烟执行 `--version` / `--doctor`。
+
+---
+
+## ✅ 质量
+
+- 在 `tests/test_floe_desktop.py` 新增 3 项回归测试（Windows `:Zone.Identifier` 清理验证、`webview.start()` 抛异常自动降级浏览器且不重复绑端口验证、`Floe.exe.config` XML 合法性与 spec 显式收集校验），全量单元测试扩充至 **404 项**（发布仓库运行 403 项通过，另 1 项因无本地 `data/` 目录条件跳过）；`npm` CLI 入口通过 `node --check` 语法校验。
+
+---
+
 # v2.4.1 — 批量回测进程内提速 · 数据源分级节流 · 选股无输出卡死超时优化
 
 > ⚡ 核心主题：**将批量回测筛选改为默认进程内直调消除近千次子进程冷启动开销，补齐数据源分级节流与 V8 上下文复用，并区分「无输出卡死」与「长批处理总超时」避免大批量选股误杀**。
